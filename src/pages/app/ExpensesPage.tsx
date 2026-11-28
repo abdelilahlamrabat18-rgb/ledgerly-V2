@@ -1,5 +1,5 @@
 import { Pencil, Plus, Receipt, Search, Trash2, Download, ChevronDown, ChevronUp, Check, X, Calendar, DollarSign, Save, Edit2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import { ConfirmDialog } from '../../components/shared/ConfirmDialog';
 import { LoadingState } from '../../components/shared/LoadingState';
 import { Modal } from '../../components/shared/Modal';
@@ -7,12 +7,13 @@ import { PageError } from '../../components/shared/PageError';
 import { useEntity } from '../../hooks/useBusinessData';
 import { usePreferences } from '../../context/PreferencesContext';
 import { useToast } from '../../context/ToastContext';
-import type { Expense } from '../../types';
+import type { Expense, TVARate } from '../../types';
 import { formatDate, today, validateAmount } from '../../lib/utils';
 import { toCSV, downloadCSV } from '../../lib/export';
+import { computeTVA, TVA_RATES } from '../../lib/tva';
 
-type ExpenseForm = { description: string; category: string; amount: string; date: string; notes: string };
-const emptyForm: ExpenseForm = { description: '', category: 'Software', amount: '', date: today(), notes: '' };
+type ExpenseForm = { description: string; category: string; amount: string; date: string; notes: string; tva_rate: TVARate | null; tva_amount: number | null };
+const emptyForm: ExpenseForm = { description: '', category: 'Software', amount: '', date: today(), notes: '', tva_rate: null, tva_amount: null };
 const categories = ['Software', 'Workspace', 'Meals', 'Travel', 'Office', 'Marketing', 'Contractors', 'Other'];
 
 export function ExpensesPage() {
@@ -34,8 +35,8 @@ export function ExpensesPage() {
   const filtered = useMemo(() => expenses.items.filter((expense) => (category === 'all' || expense.category === category) && `${expense.description} ${expense.category}`.toLowerCase().includes(query.toLowerCase())), [expenses.items, query, category]);
   const total = filtered.reduce((sum, expense) => sum + Number(expense.amount), 0);
 
-  function openCreate() { setSelected(null); setForm(emptyForm); setModal(true); }
-  function openEdit(expense: Expense) { setSelected(expense); setForm({ description: expense.description, category: expense.category, amount: String(expense.amount), date: expense.date, notes: expense.notes || '' }); setModal(true); }
+function openCreate() { setSelected(null); setForm(emptyForm); setModal(true); }
+function openEdit(expense: Expense) { setSelected(expense); setForm({ description: expense.description, category: expense.category, amount: String(expense.amount), date: expense.date, notes: expense.notes || '', tva_rate: expense.tva_rate ?? null, tva_amount: expense.tva_amount ?? null }); setModal(true); }
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -45,7 +46,7 @@ export function ExpensesPage() {
     if (amount === null) { toast('Enter a valid expense amount.', 'error'); return; }
     setSaving(true);
     try {
-      const payload = { ...form, amount };
+      const payload = { ...form, amount, tva_rate: form.tva_rate, tva_amount: form.tva_amount };
       if (selected) { await expenses.update(selected.id, payload); toast('Expense updated.'); }
       else { await expenses.create(payload); toast('Expense recorded.'); }
       setModal(false);
@@ -70,6 +71,8 @@ export function ExpensesPage() {
       amount: String(expense.amount),
       date: expense.date,
       notes: expense.notes || '',
+      tva_rate: expense.tva_rate ?? null,
+      tva_amount: expense.tva_amount ?? null,
     });
   }
 
@@ -91,6 +94,8 @@ export function ExpensesPage() {
         amount,
         date: editForm.date,
         notes: editForm.notes || '',
+        tva_rate: editForm.tva_rate ?? null,
+        tva_amount: editForm.tva_amount ?? null,
       };
       await expenses.update(expense.id, payload);
       toast('Expense updated.');
@@ -251,6 +256,17 @@ export function ExpensesPage() {
 }
 
 function ExpenseModal({ form, setForm, selected, saving, onClose, onSubmit }: { form: ExpenseForm; setForm: (form: ExpenseForm) => void; selected: boolean; saving: boolean; onClose: () => void; onSubmit: (event: React.FormEvent) => void }) {
+  const { formatCurrency } = usePreferences();
+  const amount = validateAmount(form.amount);
+  const rate = form.tva_rate;
+  const { ht, tva, ttc } = amount !== null ? computeTVA(amount, rate) : { ht: 0, tva: 0, ttc: 0 };
+
+  useEffect(() => {
+    if (amount !== null && tva !== (form.tva_amount ?? 0)) {
+      setForm({ ...form, tva_amount: tva });
+    }
+  }, [amount, tva, form.tva_amount, form]);
+
   const field = (key: keyof ExpenseForm, value: string) => setForm({ ...form, [key]: value });
   return (
     <Modal title={selected ? 'Edit expense' : 'Add an expense'} subtitle="A small record now makes month-end much easier." onClose={onClose}>
@@ -258,7 +274,15 @@ function ExpenseModal({ form, setForm, selected, saving, onClose, onSubmit }: { 
         <div className="form-grid">
           <label className="form-field full"><span className="form-label">Description <em>*</em></span><input className="form-input" autoFocus required value={form.description} onChange={(e) => field('description', e.target.value)} placeholder="Adobe Creative Cloud" /></label>
           <label className="form-field"><span className="form-label">Category</span><select className="form-select" value={form.category} onChange={(e) => field('category', e.target.value)}>{categories.map((item) => <option key={item}>{item}</option>)}</select></label>
-          <label className="form-field"><span className="form-label">Amount <em>*</em></span><input className="form-input" type="number" step="0.01" min="0" required value={form.amount} onChange={(e) => field('amount', e.target.value)} placeholder="0.00" /></label>
+          <label className="form-field"><span className="form-label">Amount (HT) <em>*</em></span><input className="form-input" type="number" step="0.01" min="0" required value={form.amount} onChange={(e) => field('amount', e.target.value)} placeholder="0.00" /></label>
+          <label className="form-field"><span className="form-label">TVA rate</span><select className="form-select" value={form.tva_rate || ''} onChange={(e) => field('tva_rate', (e.target.value || '') as string)}><option value="">None</option>{TVA_RATES.map((rate) => <option key={rate} value={rate}>{rate}</option>)}</select></label>
+          <div className="form-field full" style={{ background: '#f2fbf7', border: '1px solid #e8f4ee', borderRadius: 8, padding: 12, marginTop: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, fontSize: 12, color: '#556274' }}>
+              <div><div style={{ fontSize: 10, color: '#9aa4b2', textTransform: 'uppercase', letterSpacing: '.08em' }}>Subtotal (HT)</div><div style={{ fontWeight: 700 }}>{formatCurrency(ht)}</div></div>
+              <div><div style={{ fontSize: 10, color: '#9aa4b2', textTransform: 'uppercase', letterSpacing: '.08em' }}>TVA</div><div style={{ fontWeight: 700 }}>{formatCurrency(tva)}</div></div>
+              <div><div style={{ fontSize: 10, color: '#9aa4b2', textTransform: 'uppercase', letterSpacing: '.08em' }}>Total (TTC)</div><div style={{ fontWeight: 800, color: '#1e4d36' }}>{formatCurrency(ttc)}</div></div>
+            </div>
+          </div>
           <label className="form-field"><span className="form-label">Date <em>*</em></span><input className="form-input" type="date" required value={form.date} onChange={(e) => field('date', e.target.value)} /></label>
           <label className="form-field full"><span className="form-label">Notes</span><textarea className="form-textarea" value={form.notes} onChange={(e) => field('notes', e.target.value)} placeholder="Optional context…" /></label>
         </div>

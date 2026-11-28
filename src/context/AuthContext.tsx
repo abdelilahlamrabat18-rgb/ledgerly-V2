@@ -7,6 +7,12 @@ import { useOptionalToast } from './ToastContext';
 export interface UserProfile {
   name: string | null;
   business_name: string | null;
+  ice: string | null;
+  if: string | null;
+  tax_id: string | null;
+  rc: string | null;
+  country: string | null;
+  currency: string | null;
 }
 
 interface AuthContextValue {
@@ -29,7 +35,7 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
-const emptyProfile: UserProfile = { name: null, business_name: null };
+const emptyProfile: UserProfile = { name: null, business_name: null, ice: null, if: null, tax_id: null, rc: null, country: null, currency: null };
 
 function getMetadataDisplayName(user: User | null) {
   if (!user) return '';
@@ -99,7 +105,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProfileLoading(true);
     setProfileError(null);
     try {
-      const { data, error } = await supabase.from('profiles').select('name,business_name').eq('user_id', user.id).maybeSingle();
+      const { data, error } = await supabase.from('profiles').select('name,business_name,ice,if,tax_id,rc,country,currency').eq('user_id', user.id).maybeSingle();
       if (error) throw error;
       const row = data as unknown as UserProfile | null;
       setProfile(row ?? emptyProfile);

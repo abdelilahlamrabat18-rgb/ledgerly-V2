@@ -1,5 +1,5 @@
 import { FileText, Pencil, Plus, Search, Trash2, Download, ChevronDown, ChevronUp, Check, X, Calendar, DollarSign, User, Save, Edit2, Phone, Printer } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import { ConfirmDialog } from '../../components/shared/ConfirmDialog';
 import { LoadingState } from '../../components/shared/LoadingState';
 import { Modal } from '../../components/shared/Modal';
@@ -7,20 +7,23 @@ import { InvoicePrintModal } from '../../components/shared/InvoicePrintModal';
 import { PageError } from '../../components/shared/PageError';
 import { StatusPill } from '../../components/shared/StatusPill';
 import { useEntity } from '../../hooks/useBusinessData';
+import { useAuth } from '../../context/AuthContext';
 import { usePreferences } from '../../context/PreferencesContext';
 import { useToast } from '../../context/ToastContext';
 import type { Client, Invoice, InvoiceStatus, TVARate } from '../../types';
 import { formatDate, today, validateAmount } from '../../lib/utils';
 import { suggestNextInvoiceNumber, TVA_RATES } from '../../lib/tva';
+import { computeTVA } from '../../lib/tva';
 import { toCSV, downloadCSV } from '../../lib/export';
 import { formatWhatsAppReminderMessage } from '../../lib/whatsapp';
 
-type InvoiceForm = { invoice_number: string; client_id: string; amount: string; status: InvoiceStatus; issue_date: string; due_date: string; notes: string; tva_rate: TVARate | null };
-const emptyForm: InvoiceForm = { invoice_number: '', client_id: '', amount: '', status: 'pending', issue_date: today(), due_date: '', notes: '', tva_rate: null };
+type InvoiceForm = { invoice_number: string; client_id: string; amount: string; status: InvoiceStatus; issue_date: string; due_date: string; notes: string; tva_rate: TVARate | null; tva_amount: number | null };
+const emptyForm: InvoiceForm = { invoice_number: '', client_id: '', amount: '', status: 'pending', issue_date: today(), due_date: '', notes: '', tva_rate: null, tva_amount: null };
 
 export function InvoicesPage() {
   const invoices = useEntity<Invoice>('invoices');
   const clients = useEntity<Client>('clients');
+  const { profile } = useAuth();
   const { formatCurrency, language } = usePreferences();
   const { toast } = useToast();
   const [query, setQuery] = useState('');
@@ -39,8 +42,8 @@ export function InvoicesPage() {
 
   const filtered = useMemo(() => invoices.items.filter((invoice) => (status === 'all' || invoice.status === status) && `${invoice.invoice_number} ${invoice.client?.name || ''} ${invoice.client?.company || ''}`.toLowerCase().includes(query.toLowerCase())), [invoices.items, query, status]);
 
-  function openCreate() { setSelected(null); setForm({ ...emptyForm, invoice_number: suggestNextInvoiceNumber(invoices.items) }); setModal(true); }
-  function openEdit(invoice: Invoice) { setSelected(invoice); setForm({ invoice_number: invoice.invoice_number, client_id: invoice.client_id || '', amount: String(invoice.amount), status: invoice.status, issue_date: invoice.issue_date, due_date: invoice.due_date || '', notes: invoice.notes || '', tva_rate: invoice.tva_rate ?? null }); setModal(true); }
+function openCreate() { setSelected(null); setForm({ ...emptyForm, invoice_number: suggestNextInvoiceNumber(invoices.items) }); setModal(true); }
+function openEdit(invoice: Invoice) { setSelected(invoice); setForm({ invoice_number: invoice.invoice_number, client_id: invoice.client_id || '', amount: String(invoice.amount), status: invoice.status, issue_date: invoice.issue_date, due_date: invoice.due_date || '', notes: invoice.notes || '', tva_rate: invoice.tva_rate ?? null, tva_amount: invoice.tva_amount ?? null }); setModal(true); }
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -50,7 +53,7 @@ export function InvoicesPage() {
     if (amount === null) { toast('Enter a valid invoice amount.', 'error'); return; }
     setSaving(true);
     try {
-      const payload = { ...form, amount, client_id: form.client_id || null, due_date: form.due_date || null, tva_rate: form.tva_rate };
+      const payload = { ...form, amount, client_id: form.client_id || null, due_date: form.due_date || null, tva_rate: form.tva_rate, tva_amount: form.tva_amount };
       if (selected) { await invoices.update(selected.id, payload); toast('Invoice updated.'); }
       else { await invoices.create(payload); toast('Invoice added.'); }
       setModal(false);
@@ -322,21 +325,40 @@ export function InvoicesPage() {
       </section>
       {modal && <InvoiceModal form={form} setForm={setForm} clients={clients.items} selected={Boolean(selected)} saving={saving} onClose={() => setModal(false)} onSubmit={save} />}
       {deleteTarget && <ConfirmDialog title="Delete this invoice?" message={`This will permanently remove ${deleteTarget.invoice_number} and cannot be undone.`} onClose={() => setDeleteTarget(null)} onConfirm={() => void confirmDelete()} loading={saving} />}
-      {printTarget && <InvoicePrintModal invoice={printTarget} client={clients.items.find((c) => c.id === printTarget.client_id) ?? null} onClose={() => setPrintTarget(null)} />}
+      {printTarget && <InvoicePrintModal invoice={printTarget} client={clients.items.find((c) => c.id === printTarget.client_id) ?? null} seller={{ name: profile?.name ?? null, ice: profile?.ice ?? null, if: profile?.if ?? profile?.tax_id ?? null, rc: profile?.rc ?? null }} onClose={() => setPrintTarget(null)} />}
     </main>
   );
 }
 
 function InvoiceModal({ form, setForm, clients, selected, saving, onClose, onSubmit }: { form: InvoiceForm; setForm: (form: InvoiceForm) => void; clients: Client[]; selected: boolean; saving: boolean; onClose: () => void; onSubmit: (event: React.FormEvent) => void }) {
+  const { formatCurrency } = usePreferences();
+  const amount = validateAmount(form.amount);
+  const rate = form.tva_rate;
+  const { ht, tva, ttc } = amount !== null ? computeTVA(amount, rate) : { ht: 0, tva: 0, ttc: 0 };
+
+  useEffect(() => {
+    if (amount !== null && tva !== (form.tva_amount ?? 0)) {
+      setForm({ ...form, tva_amount: tva });
+    }
+  }, [amount, tva, form.tva_amount, form]);
+
   const field = (key: keyof InvoiceForm, value: string | null) => setForm({ ...form, [key]: value });
+
   return (
     <Modal title={selected ? 'Edit invoice' : 'Add an invoice'} subtitle="Capture the details you need to get paid on time." onClose={onClose}>
       <form onSubmit={onSubmit}>
         <div className="form-grid">
           <label className="form-field"><span className="form-label">Invoice number <em>*</em></span><input className="form-input" required value={form.invoice_number} onChange={(e) => field('invoice_number', e.target.value)} /></label>
           <label className="form-field"><span className="form-label">Client</span><select className="form-select" value={form.client_id} onChange={(e) => field('client_id', e.target.value)}><option value="">Unassigned</option>{clients.map((client) => <option key={client.id} value={client.id}>{client.company || client.name}</option>)}</select></label>
-          <label className="form-field"><span className="form-label">Amount <em>*</em></span><input className="form-input" required min="0" step="0.01" type="number" value={form.amount} onChange={(e) => field('amount', e.target.value)} placeholder="0.00" /></label>
+          <label className="form-field"><span className="form-label">Amount (HT) <em>*</em></span><input className="form-input" required min="0" step="0.01" type="number" value={form.amount} onChange={(e) => field('amount', e.target.value)} placeholder="0.00" /></label>
           <label className="form-field"><span className="form-label">TVA rate</span><select className="form-select" value={form.tva_rate || ''} onChange={(e) => field('tva_rate', (e.target.value || null) as TVARate | null)}><option value="">None</option>{TVA_RATES.map((rate) => <option key={rate} value={rate}>{rate}</option>)}</select></label>
+          <div className="form-field full" style={{ background: '#f2fbf7', border: '1px solid #e8f4ee', borderRadius: 8, padding: 12, marginTop: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, fontSize: 12, color: '#556274' }}>
+              <div><div style={{ fontSize: 10, color: '#9aa4b2', textTransform: 'uppercase', letterSpacing: '.08em' }}>Subtotal (HT)</div><div style={{ fontWeight: 700 }}>{formatCurrency(ht)}</div></div>
+              <div><div style={{ fontSize: 10, color: '#9aa4b2', textTransform: 'uppercase', letterSpacing: '.08em' }}>TVA</div><div style={{ fontWeight: 700 }}>{formatCurrency(tva)}</div></div>
+              <div><div style={{ fontSize: 10, color: '#9aa4b2', textTransform: 'uppercase', letterSpacing: '.08em' }}>Total (TTC)</div><div style={{ fontWeight: 800, color: '#1e4d36' }}>{formatCurrency(ttc)}</div></div>
+            </div>
+          </div>
           <label className="form-field"><span className="form-label">Status</span><select className="form-select" value={form.status} onChange={(e) => field('status', e.target.value as InvoiceStatus)}><option value="draft">Draft</option><option value="pending">Pending</option><option value="paid">Paid</option><option value="overdue">Overdue</option><option value="cancelled">Cancelled</option></select></label>
           <label className="form-field"><span className="form-label">Issue date <em>*</em></span><input className="form-input" required type="date" value={form.issue_date} onChange={(e) => field('issue_date', e.target.value)} /></label>
           <label className="form-field"><span className="form-label">Due date</span><input className="form-input" type="date" value={form.due_date} onChange={(e) => field('due_date', e.target.value)} /></label>

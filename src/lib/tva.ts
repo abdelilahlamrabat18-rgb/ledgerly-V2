@@ -1,6 +1,6 @@
 import type { Invoice, Expense, TVASummary, TVARate } from '../types';
 
-export const TVA_RATES: TVARate[] = ['0%', '7%', '10%', '14%', '20%'];
+export const TVA_RATES: TVARate[] = ['0%', '5%', '7%', '10%', '14%', '15%', '19%', '20%', '21%'];
 
 export function tvaRatePercent(rate: TVARate | null | undefined): number {
   if (!rate) return 0;

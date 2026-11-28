@@ -5,6 +5,8 @@ import { useAuth } from './context/AuthContext';
 import { useBilling } from './context/BillingContext';
 import { PreferencesProvider, usePreferences } from './context/PreferencesContext';
 import { TrialExpiredPrompt } from './components/TrialExpiredPrompt';
+import { TrialNoticeBanner, PaywallGate } from './components/shared/TrialNoticeBanner';
+import { ProtectedRoute } from './components/routes/ProtectedRoute';
 
 const LandingPage = lazy(() => import('./pages/LandingPage').then((module) => ({ default: module.LandingPage })));
 const PrivacyPage = lazy(() => import('./pages/PrivacyPage').then((module) => ({ default: module.PrivacyPage })));
@@ -29,21 +31,15 @@ function RouteLoading() {
   return <div className="loading-page" role="status" aria-label="Loading page"><div className="spinner" /></div>;
 }
 
+export { RouteLoading };
+
 function LazyBoundary({ children }: { children: ReactNode }) {
   return <Suspense fallback={<RouteLoading />}>{children}</Suspense>;
 }
 
-function ProtectedRoute() {
-  const { user, loading, isDemo } = useAuth();
-  const location = useLocation();
-  if (loading) return <RouteLoading />;
-  if (!user && !isDemo) return <Navigate to="/login" state={{ from: location.pathname }} replace />;
-  return <AppShell><Outlet /></AppShell>;
-}
-
 function CoreRoute() {
   const { user, loading, isDemo } = useAuth();
-  const { loading: billingLoading, hasCoreAccess, trialEnd, trialDaysRemaining } = useBilling();
+  const { loading: billingLoading, hasCoreAccess, entitlement, trialEnd, trialDaysRemaining } = useBilling();
   const location = useLocation();
   const [showTrialExpired, setShowTrialExpired] = useState(false);
 
@@ -51,6 +47,15 @@ function CoreRoute() {
 
   if (loading || billingLoading) return <RouteLoading />;
   if (!user && !isDemo) return <Navigate to="/login" state={{ from: location.pathname }} replace />;
+
+  // Paywall: block access when trial expired or unpaid
+  if (!hasCoreAccess && !isDemo) {
+    return (
+      <AppShell>
+        <PaywallGate entitlement={entitlement} trialDaysRemaining={trialDaysRemaining} onUpgrade={() => setShowTrialExpired(true)} />
+      </AppShell>
+    );
+  }
 
   // If trial expired and not on billing page, show the upgrade prompt
   if (isTrialExpired && !isDemo && location.pathname !== '/app/billing') {
@@ -62,8 +67,12 @@ function CoreRoute() {
     );
   }
 
-  if (!hasCoreAccess && !isDemo) return <Navigate to="/app/billing" state={{ from: location.pathname }} replace />;
-  return <AppShell><Outlet /></AppShell>;
+  return (
+    <AppShell>
+      <TrialNoticeBanner daysRemaining={trialDaysRemaining} entitlement={entitlement} onUpgrade={() => setShowTrialExpired(true)} />
+      <Outlet />
+    </AppShell>
+  );
 }
 
 function AuthRedirect() {

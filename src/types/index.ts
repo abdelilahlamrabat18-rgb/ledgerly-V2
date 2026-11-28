@@ -2,9 +2,9 @@ export type InvoiceStatus = 'draft' | 'sent' | 'pending' | 'paid' | 'overdue' | 
 export type OrderStatus = 'pending' | 'processing' | 'completed' | 'cancelled';
 export type PaymentMethod = 'bank_transfer' | 'cash' | 'card' | 'check' | 'other';
 
-export type TVARate = '0%' | '7%' | '10%' | '14%' | '20%';
+export type TVARate = '0%' | '5%' | '7%' | '10%' | '14%' | '15%' | '19%' | '20%' | '21%';
 
-export const TVA_RATES: TVARate[] = ['0%', '7%', '10%', '14%', '20%'];
+export const TVA_RATES: TVARate[] = ['0%', '5%', '7%', '10%', '14%', '15%', '19%', '20%', '21%'];
 
 export interface Profile {
   id: string;
@@ -14,7 +14,10 @@ export interface Profile {
   business_name: string | null;
   ice?: string | null;
   if?: string | null;
+  tax_id?: string | null;
   rc?: string | null;
+  country?: string | null;
+  currency?: string | null;
   default_tva_rate?: TVARate | null;
   created_at: string;
   updated_at: string;

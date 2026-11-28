@@ -1,4 +1,4 @@
-import { Bell, Building2, Check, Globe, LockKeyhole, Mail, UserRound } from 'lucide-react';
+import { Bell, Building2, Check, Globe, LockKeyhole, Mail, MapPin, UserRound } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { usePreferences } from '../../context/PreferencesContext';
@@ -10,6 +10,11 @@ export function SettingsPage() {
   const { toast } = useToast();
   const [name, setName] = useState(displayName === 'Welcome' ? '' : displayName);
   const [businessName, setBusinessName] = useState(profile?.business_name || '');
+  const [ice, setIce] = useState(profile?.ice || '');
+  const [taxId, setTaxId] = useState(profile?.if || profile?.tax_id || '');
+  const [rc, setRc] = useState(profile?.rc || '');
+  const [country, setCountry] = useState(profile?.country || '');
+  const [profileCurrency, setProfileCurrency] = useState(profile?.currency || 'USD');
   const [saving, setSaving] = useState(false);
   const [notifications, setNotifications] = useState(true);
   const [currencySearch, setCurrencySearch] = useState('');
@@ -19,13 +24,27 @@ export function SettingsPage() {
     if (!profileLoading) {
       setName(profile?.name || displayName || '');
       setBusinessName(profile?.business_name || '');
+      setIce(profile?.ice || '');
+      setTaxId(profile?.if || profile?.tax_id || '');
+      setRc(profile?.rc || '');
+      setCountry(profile?.country || '');
+      setProfileCurrency(profile?.currency || 'USD');
     }
   }, [displayName, profile, profileLoading]);
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
     setSaving(true);
-    const result = await updateProfile({ name: name.trim() || null, business_name: businessName.trim() || null });
+    const result = await updateProfile({ 
+      name: name.trim() || null, 
+      business_name: businessName.trim() || null,
+      ice: ice.trim() || null,
+      if: taxId.trim() || null,
+      tax_id: taxId.trim() || null,
+      rc: rc.trim() || null,
+      country: country.trim() || null,
+      currency: profileCurrency.trim() || null,
+    });
     setSaving(false);
     if (result.error) toast(result.error.message, 'error');
     else toast('Settings saved.');
@@ -62,6 +81,31 @@ export function SettingsPage() {
               <label className="form-field full"><span className="form-label">Your name</span><input className="form-input" value={name} onChange={(event) => setName(event.target.value)} placeholder="Your name" /></label>
               <label className="form-field full"><span className="form-label">Email address</span><div style={{ position: 'relative' }}><Mail size={14} style={{ position: 'absolute', left: 11, top: 11, color: '#9ca5b1' }} /><input className="form-input" style={{ paddingLeft: 32, color: '#8c97a6' }} value={user?.email || (isDemo ? 'Demo workspace' : '')} disabled /></div></label>
               <label className="form-field full"><span className="form-label">Business name</span><input className="form-input" value={businessName} onChange={(event) => setBusinessName(event.target.value)} placeholder="Your business name" /></label>
+              <label className="form-field"><span className="form-label">ICE (tax ID)</span><input className="form-input" value={ice} onChange={(event) => setIce(event.target.value)} placeholder="ICE / tax identifier" /></label>
+              <label className="form-field"><span className="form-label">IF (tax ID)</span><input className="form-input" value={taxId} onChange={(event) => setTaxId(event.target.value)} placeholder="IF / tax identifier" /></label>
+              <label className="form-field"><span className="form-label">RC (trade register)</span><input className="form-input" value={rc} onChange={(event) => setRc(event.target.value)} placeholder="RC / trade register" /></label>
+              <label className="form-field"><span className="form-label">Country</span><select className="form-select" value={country} onChange={(e) => setCountry(e.target.value)}>
+                <option value="">Select country</option>
+                <option value="MA">Morocco (Maroc)</option>
+                <option value="US">United States</option>
+                <option value="FR">France</option>
+                <option value="AE">United Arab Emirates</option>
+                <option value="SA">Saudi Arabia</option>
+                <option value="EG">Egypt</option>
+                <option value="GB">United Kingdom</option>
+                <option value="CA">Canada</option>
+                <option value="DE">Germany</option>
+                <option value="ES">Spain</option>
+              </select></label>
+              <label className="form-field"><span className="form-label">Default currency</span><select className="form-select" value={profileCurrency} onChange={(e) => setProfileCurrency(e.target.value)}>
+                <option value="USD">USD – US Dollar</option>
+                <option value="EUR">EUR – Euro</option>
+                <option value="MAD">MAD – Moroccan Dirham</option>
+                <option value="AED">AED – UAE Dirham</option>
+                <option value="SAR">SAR – Saudi Riyal</option>
+                <option value="GBP">GBP – British Pound</option>
+                <option value="CAD">CAD – Canadian Dollar</option>
+              </select></label>
             </div>
             <div className="form-actions"><button className="button button-primary" disabled={saving || profileLoading}>{saving ? 'Saving...' : <><Check size={14} /> Save changes</>}</button></div>
           </form>
