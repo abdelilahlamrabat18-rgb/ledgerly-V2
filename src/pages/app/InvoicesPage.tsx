@@ -1,8 +1,9 @@
-import { FileText, Pencil, Plus, Search, Trash2, Download, ChevronDown, ChevronUp, Check, X, Calendar, DollarSign, User, Save, Edit2 } from 'lucide-react';
+import { FileText, Pencil, Plus, Search, Trash2, Download, ChevronDown, ChevronUp, Check, X, Calendar, DollarSign, User, Save, Edit2, Phone, Printer } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { ConfirmDialog } from '../../components/shared/ConfirmDialog';
 import { LoadingState } from '../../components/shared/LoadingState';
 import { Modal } from '../../components/shared/Modal';
+import { InvoicePrintModal } from '../../components/shared/InvoicePrintModal';
 import { PageError } from '../../components/shared/PageError';
 import { StatusPill } from '../../components/shared/StatusPill';
 import { useEntity } from '../../hooks/useBusinessData';
@@ -11,6 +12,7 @@ import { useToast } from '../../context/ToastContext';
 import type { Client, Invoice, InvoiceStatus } from '../../types';
 import { formatDate, today, validateAmount } from '../../lib/utils';
 import { toCSV, downloadCSV } from '../../lib/export';
+import { formatWhatsAppReminderMessage } from '../../lib/whatsapp';
 
 type InvoiceForm = { invoice_number: string; client_id: string; amount: string; status: InvoiceStatus; issue_date: string; due_date: string; notes: string };
 const emptyForm: InvoiceForm = { invoice_number: '', client_id: '', amount: '', status: 'pending', issue_date: today(), due_date: '', notes: '' };
@@ -18,7 +20,7 @@ const emptyForm: InvoiceForm = { invoice_number: '', client_id: '', amount: '', 
 export function InvoicesPage() {
   const invoices = useEntity<Invoice>('invoices');
   const clients = useEntity<Client>('clients');
-  const { formatCurrency } = usePreferences();
+  const { formatCurrency, language } = usePreferences();
   const { toast } = useToast();
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('all');
@@ -31,6 +33,8 @@ export function InvoicesPage() {
   // Inline editing state
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<Partial<InvoiceForm>>({});
+  // WhatsApp reminder / print state
+  const [printTarget, setPrintTarget] = useState<Invoice | null>(null);
 
   const filtered = useMemo(() => invoices.items.filter((invoice) => (status === 'all' || invoice.status === status) && `${invoice.invoice_number} ${invoice.client?.name || ''} ${invoice.client?.company || ''}`.toLowerCase().includes(query.toLowerCase())), [invoices.items, query, status]);
 
@@ -65,6 +69,22 @@ export function InvoicesPage() {
     if (invoice.status === newStatus) return;
     try { await invoices.update(invoice.id, { status: newStatus }); toast(`Invoice marked as ${newStatus}.`); }
     catch (err) { toast(err instanceof Error ? err.message : 'Failed to update status.'); }
+  }
+
+  function sendWhatsAppReminder(invoice: Invoice) {
+    const fullClient = clients.items.find((c) => c.id === invoice.client_id) ?? null;
+    const clientName = fullClient?.company || fullClient?.name || invoice.client?.company || invoice.client?.name || 'Valued Client';
+    const message = formatWhatsAppReminderMessage({
+      language,
+      clientName,
+      invoiceNumber: invoice.invoice_number,
+      balanceDue: invoice.balance_due ?? invoice.amount,
+      dueDate: invoice.due_date,
+    });
+    const phone = fullClient?.phone ? String(fullClient.phone).replace(/[^0-9+]/g, '') : undefined;
+    const url = phone ? `https://wa.me/${phone}?text=${encodeURIComponent(message)}` : `https://wa.me/?text=${encodeURIComponent(message)}`;
+    window.open(url, '_blank');
+    toast('WhatsApp reminder opened.');
   }
 
   // Inline edit functions
@@ -280,6 +300,10 @@ export function InvoicesPage() {
                           <td>
                             <div style={{ display: 'flex', gap: 4 }}>
                               <button className="button button-ghost" onClick={() => startInlineEdit(invoice)} aria-label="Edit invoice"><Edit2 size={14} /></button>
+                              {['pending', 'overdue'].includes(invoice.status) && (
+                                <button className="button button-ghost" onClick={() => sendWhatsAppReminder(invoice)} aria-label="Send WhatsApp reminder"><Phone size={14} /></button>
+                              )}
+                              <button className="button button-ghost" onClick={() => { setPrintTarget(invoice); }} aria-label="Print invoice"><Printer size={14} /></button>
                               <button className="button button-ghost" onClick={() => { setDeleteTarget(invoice); }} aria-label="Delete invoice"><Trash2 size={14} /></button>
                             </div>
                           </td>
@@ -295,6 +319,7 @@ export function InvoicesPage() {
       </section>
       {modal && <InvoiceModal form={form} setForm={setForm} clients={clients.items} selected={Boolean(selected)} saving={saving} onClose={() => setModal(false)} onSubmit={save} />}
       {deleteTarget && <ConfirmDialog title="Delete this invoice?" message={`This will permanently remove ${deleteTarget.invoice_number} and cannot be undone.`} onClose={() => setDeleteTarget(null)} onConfirm={() => void confirmDelete()} loading={saving} />}
+      {printTarget && <InvoicePrintModal invoice={printTarget} client={clients.items.find((c) => c.id === printTarget.client_id) ?? null} onClose={() => setPrintTarget(null)} />}
     </main>
   );
 }
