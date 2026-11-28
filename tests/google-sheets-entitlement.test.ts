@@ -75,6 +75,6 @@ describe('google-sheets entitlement enforcement', () => {
     expect(fn).not.toMatch(/drive\/v3/);
     expect(fn).not.toMatch(/drive\.readonly/);
     expect(fn).not.toMatch(/extractSpreadsheetId/);
-    expect(fn).not.toMatch(/list-tabs/);
+    expect(fn).not.toMatch(/loadTabsFromUrl/);
   });
 });

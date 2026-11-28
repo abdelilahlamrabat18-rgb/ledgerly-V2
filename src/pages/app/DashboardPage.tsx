@@ -8,6 +8,7 @@ import { LoadingState } from '../../components/shared/LoadingState';
 import { PageError } from '../../components/shared/PageError';
 import { StatusPill } from '../../components/shared/StatusPill';
 import { SampleDataBanner } from '../../components/shared/SampleDataBanner';
+import { TVASummaryCard } from '../../components/shared/TVASummaryCard';
 import { useAuth } from '../../context/AuthContext';
 import { usePreferences } from '../../context/PreferencesContext';
 import { useEntity } from '../../hooks/useBusinessData';
@@ -130,6 +131,7 @@ export function DashboardPage() {
       <MetricCard label="Net cashflow" value={formatCurrency(netCashflow)} detail="Revenue minus expenses (12 months)" icon={TrendingUp} tone={netCashflow >= 0 ? 'green' : 'orange'} />
       <MetricCard label="Runway" value={runwayMonths === '∞' ? '∞' : `${runwayMonths} months`} detail={monthlyExpenseAvg > 0 ? `At ${formatCurrency(monthlyExpenseAvg)}/month avg expense rate` : 'No expense data'} icon={Wallet} tone="purple" />
     </div>
+    <TVASummaryCard invoices={invoices.items} expenses={expenses.items} />
     <div className="dashboard-grid">
       <section className="card"><div className="card-header"><div><h2 className="card-title">Cash flow</h2><p className="page-subtitle" style={{ marginTop: 4, fontSize: 10 }}>Paid invoices and recorded expenses · last 6 months</p></div><Link className="card-link" to="/app/analytics">View analytics</Link></div>
         {hasChartData ? <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><AreaChart data={chartData} margin={{ top: 5, right: 17, left: -15, bottom: 0 }}><defs><linearGradient id="incomeFill" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#8d7cf1" stopOpacity={.2} /><stop offset="95%" stopColor="#8d7cf1" stopOpacity={0} /></linearGradient><linearGradient id="expenseFill" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#f59b64" stopOpacity={.16} /><stop offset="95%" stopColor="#f59b64" stopOpacity={0} /></linearGradient></defs><CartesianGrid vertical={false} /><XAxis dataKey="month" tickLine={false} axisLine={false} /><YAxis tickLine={false} axisLine={false} tickFormatter={(value) => value >= 1000 ? `$${Math.round(value / 100) / 10}k` : `$${value}`} /><Tooltip formatter={(value) => formatCurrency(Number(value))} contentStyle={{ border: '1px solid #e8ebf1', borderRadius: 8, fontSize: 11 }} /><Area type="monotone" dataKey="income" name="Paid revenue" stroke="#725cea" fill="url(#incomeFill)" strokeWidth={2} /><Area type="monotone" dataKey="expenses" name="Expenses" stroke="#f59b64" fill="url(#expenseFill)" strokeWidth={2} /></AreaChart></ResponsiveContainer></div> : <ChartEmptyState onSeed={handleSeedSample} seeding={seeding} />}

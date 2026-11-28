@@ -9,13 +9,14 @@ import { StatusPill } from '../../components/shared/StatusPill';
 import { useEntity } from '../../hooks/useBusinessData';
 import { usePreferences } from '../../context/PreferencesContext';
 import { useToast } from '../../context/ToastContext';
-import type { Client, Invoice, InvoiceStatus } from '../../types';
+import type { Client, Invoice, InvoiceStatus, TVARate } from '../../types';
 import { formatDate, today, validateAmount } from '../../lib/utils';
+import { suggestNextInvoiceNumber, TVA_RATES } from '../../lib/tva';
 import { toCSV, downloadCSV } from '../../lib/export';
 import { formatWhatsAppReminderMessage } from '../../lib/whatsapp';
 
-type InvoiceForm = { invoice_number: string; client_id: string; amount: string; status: InvoiceStatus; issue_date: string; due_date: string; notes: string };
-const emptyForm: InvoiceForm = { invoice_number: '', client_id: '', amount: '', status: 'pending', issue_date: today(), due_date: '', notes: '' };
+type InvoiceForm = { invoice_number: string; client_id: string; amount: string; status: InvoiceStatus; issue_date: string; due_date: string; notes: string; tva_rate: TVARate | null };
+const emptyForm: InvoiceForm = { invoice_number: '', client_id: '', amount: '', status: 'pending', issue_date: today(), due_date: '', notes: '', tva_rate: null };
 
 export function InvoicesPage() {
   const invoices = useEntity<Invoice>('invoices');
@@ -38,8 +39,8 @@ export function InvoicesPage() {
 
   const filtered = useMemo(() => invoices.items.filter((invoice) => (status === 'all' || invoice.status === status) && `${invoice.invoice_number} ${invoice.client?.name || ''} ${invoice.client?.company || ''}`.toLowerCase().includes(query.toLowerCase())), [invoices.items, query, status]);
 
-  function openCreate() { setSelected(null); setForm({ ...emptyForm, invoice_number: `INV-${1049 + invoices.items.length}` }); setModal(true); }
-  function openEdit(invoice: Invoice) { setSelected(invoice); setForm({ invoice_number: invoice.invoice_number, client_id: invoice.client_id || '', amount: String(invoice.amount), status: invoice.status, issue_date: invoice.issue_date, due_date: invoice.due_date || '', notes: invoice.notes || '' }); setModal(true); }
+  function openCreate() { setSelected(null); setForm({ ...emptyForm, invoice_number: suggestNextInvoiceNumber(invoices.items) }); setModal(true); }
+  function openEdit(invoice: Invoice) { setSelected(invoice); setForm({ invoice_number: invoice.invoice_number, client_id: invoice.client_id || '', amount: String(invoice.amount), status: invoice.status, issue_date: invoice.issue_date, due_date: invoice.due_date || '', notes: invoice.notes || '', tva_rate: invoice.tva_rate ?? null }); setModal(true); }
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -49,7 +50,7 @@ export function InvoicesPage() {
     if (amount === null) { toast('Enter a valid invoice amount.', 'error'); return; }
     setSaving(true);
     try {
-      const payload = { ...form, amount, client_id: form.client_id || null, due_date: form.due_date || null };
+      const payload = { ...form, amount, client_id: form.client_id || null, due_date: form.due_date || null, tva_rate: form.tva_rate };
       if (selected) { await invoices.update(selected.id, payload); toast('Invoice updated.'); }
       else { await invoices.create(payload); toast('Invoice added.'); }
       setModal(false);
@@ -98,6 +99,7 @@ export function InvoicesPage() {
       issue_date: invoice.issue_date,
       due_date: invoice.due_date || '',
       notes: invoice.notes || '',
+      tva_rate: invoice.tva_rate ?? null,
     });
   }
 
@@ -121,6 +123,7 @@ export function InvoicesPage() {
         issue_date: editForm.issue_date,
         due_date: editForm.due_date || null,
         notes: editForm.notes || '',
+        tva_rate: editForm.tva_rate ?? null,
       };
       await invoices.update(invoice.id, payload);
       toast('Invoice updated.');
@@ -325,7 +328,7 @@ export function InvoicesPage() {
 }
 
 function InvoiceModal({ form, setForm, clients, selected, saving, onClose, onSubmit }: { form: InvoiceForm; setForm: (form: InvoiceForm) => void; clients: Client[]; selected: boolean; saving: boolean; onClose: () => void; onSubmit: (event: React.FormEvent) => void }) {
-  const field = (key: keyof InvoiceForm, value: string) => setForm({ ...form, [key]: value });
+  const field = (key: keyof InvoiceForm, value: string | null) => setForm({ ...form, [key]: value });
   return (
     <Modal title={selected ? 'Edit invoice' : 'Add an invoice'} subtitle="Capture the details you need to get paid on time." onClose={onClose}>
       <form onSubmit={onSubmit}>
@@ -333,6 +336,7 @@ function InvoiceModal({ form, setForm, clients, selected, saving, onClose, onSub
           <label className="form-field"><span className="form-label">Invoice number <em>*</em></span><input className="form-input" required value={form.invoice_number} onChange={(e) => field('invoice_number', e.target.value)} /></label>
           <label className="form-field"><span className="form-label">Client</span><select className="form-select" value={form.client_id} onChange={(e) => field('client_id', e.target.value)}><option value="">Unassigned</option>{clients.map((client) => <option key={client.id} value={client.id}>{client.company || client.name}</option>)}</select></label>
           <label className="form-field"><span className="form-label">Amount <em>*</em></span><input className="form-input" required min="0" step="0.01" type="number" value={form.amount} onChange={(e) => field('amount', e.target.value)} placeholder="0.00" /></label>
+          <label className="form-field"><span className="form-label">TVA rate</span><select className="form-select" value={form.tva_rate || ''} onChange={(e) => field('tva_rate', (e.target.value || null) as TVARate | null)}><option value="">None</option>{TVA_RATES.map((rate) => <option key={rate} value={rate}>{rate}</option>)}</select></label>
           <label className="form-field"><span className="form-label">Status</span><select className="form-select" value={form.status} onChange={(e) => field('status', e.target.value as InvoiceStatus)}><option value="draft">Draft</option><option value="pending">Pending</option><option value="paid">Paid</option><option value="overdue">Overdue</option><option value="cancelled">Cancelled</option></select></label>
           <label className="form-field"><span className="form-label">Issue date <em>*</em></span><input className="form-input" required type="date" value={form.issue_date} onChange={(e) => field('issue_date', e.target.value)} /></label>
           <label className="form-field"><span className="form-label">Due date</span><input className="form-input" type="date" value={form.due_date} onChange={(e) => field('due_date', e.target.value)} /></label>

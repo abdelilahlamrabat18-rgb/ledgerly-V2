@@ -9,6 +9,56 @@ const decoder = new TextDecoder();
 const allowedTargets = ['clients', 'invoices', 'expenses', 'orders'] as const;
 type Target = typeof allowedTargets[number];
 
+const ENTITY_IMPORT_ORDER: Target[] = ['clients', 'invoices', 'expenses', 'orders'];
+
+interface GoogleTabMapping {
+  targetEntity: Target | 'skip';
+  included: boolean;
+  mapping: Record<string, string>;
+}
+
+function normalizeHeader(value: string) {
+  return String(value || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+}
+
+function scoreEntity(headers: string[], target: Target) {
+  const normalizedHeaders = headers.map(h => normalizeHeader(h));
+  let score = 0;
+  const keyFields: Record<Target, string[]> = {
+    clients: ['name', 'email', 'company'],
+    invoices: ['invoice_number', 'issue_date', 'due_date', 'amount', 'status'],
+    expenses: ['description', 'amount', 'category', 'date'],
+    orders: ['product', 'total', 'quantity', 'order_date', 'status'],
+  };
+  const entityFieldList: Record<Target, string[]> = {
+    clients: ['name', 'email', 'phone', 'company', 'address', 'notes'],
+    invoices: ['invoice_number', 'amount', 'amount_paid', 'balance_due', 'status', 'issue_date', 'due_date', 'notes', 'client_id', 'client_name'],
+    expenses: ['description', 'category', 'amount', 'date', 'notes'],
+    orders: ['product', 'quantity', 'total', 'status', 'order_date', 'notes', 'client_id', 'client_name'],
+  };
+  const keySet = new Set(keyFields[target]);
+  for (const field of entityFieldList[target]) {
+    const normalizedField = normalizeHeader(field);
+    if (normalizedHeaders.includes(normalizedField)) {
+      score += keySet.has(field) ? 3 : 1;
+    }
+  }
+  return score;
+}
+
+function detectEntityFromHeaders(headers: string[]): Target {
+  let best: Target = 'clients';
+  let bestScore = -1;
+  for (const target of ENTITY_IMPORT_ORDER) {
+    const score = scoreEntity(headers, target);
+    if (score > bestScore) {
+      best = target;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
 function decodeBase64Url(value: string) {
   const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
   return Uint8Array.from(atob(normalized + '='.repeat((4 - normalized.length % 4) % 4)), (character) => character.charCodeAt(0));
@@ -292,6 +342,178 @@ Deno.serve(async (req) => {
       const { error: connectionError } = await admin.from('google_connections').update({ spreadsheet_id: spreadsheetId, spreadsheet_name: String(body.spreadsheetName || ''), selected_sheet: sheetName }).eq('user_id', user.id);
       if (connectionError) console.warn('[google-sheets] Imported data, but spreadsheet metadata was not updated:', connectionError.message);
       return json({ imported: records.length, skipped: Math.max(dataRows.length - records.length, 0) });
+    }
+
+    if (body.action === 'list-tabs') {
+      const spreadsheetId = typeof body.spreadsheetId === 'string' ? body.spreadsheetId.trim() : '';
+      if (!spreadsheetId) return json({ error: 'Provide a spreadsheet ID.' }, 400);
+      const { data: secret, error: secretError } = await admin.from('google_connection_secrets').select('refresh_token_ciphertext').eq('user_id', user.id).maybeSingle();
+      if (secretError) throw new Error('Your Google connection could not be loaded. Please reconnect Google Sheets.');
+      if (!secret) return json({ error: 'Connect Google Sheets before importing.' }, 400);
+      const token = await googleAccessToken(await decrypt(secret.refresh_token_ciphertext));
+
+      // Fetch spreadsheet metadata (tab list)
+      const meta = await googleGet(`v4/spreadsheets/${encodeURIComponent(spreadsheetId)}?fields=sheets.properties(sheetId,title,index),properties(title)`, token) as { sheets?: Array<{ properties: { sheetId: number; title: string; index: number } }>; properties?: { title: string } };
+      const spreadsheetName = meta?.properties?.title || null;
+      const sheets = (meta?.sheets || []) as Array<{ properties: { sheetId: number; title: string; index: number } }>;
+
+      // Batch-get the header row (row 1) for every tab in one call
+      const ranges = sheets.map((s) => sheetRange(s.properties.title, 1));
+      const batchUrl = `v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchGet?` + ranges.map((r) => `ranges=${r}`).join('&');
+      const batch = await googleGet(batchUrl, token) as { valueRanges?: Array<{ range: string; values?: unknown[][] }> } | null;
+      const valueRanges = batch?.valueRanges || [];
+
+      // Map range -> values for header lookup
+      const headersBySheet = new Map<string, string[]>();
+      for (const vr of valueRanges) {
+        const rangeMatch = vr.range.match(/'?([^']+)'?!1:1/) || vr.range.match(/([^!]+)!1:1/);
+        const sheetName = rangeMatch ? rangeMatch[1] : '';
+        const values = (vr.values || []) as unknown[][];
+        headersBySheet.set(sheetName, values[0] ? values[0].map((v) => String(v ?? '').trim()) : []);
+      }
+
+      const tabList = sheets.map((s) => {
+        const title = s.properties.title;
+        const headers = headersBySheet.get(title) || [];
+        return {
+          sheetId: s.properties.sheetId,
+          sheetName: title,
+          index: s.properties.index,
+          headers,
+          rowCount: Math.max(headers.length ? 1 : 0, 0),
+          detectedEntity: headers.length ? detectEntityFromHeaders(headers) : 'clients',
+        };
+      });
+
+      return json({
+        spreadsheetId,
+        spreadsheetName,
+        sheets: tabList,
+      });
+    }
+
+    if (body.action === 'preview-tab') {
+      const spreadsheetId = typeof body.spreadsheetId === 'string' ? body.spreadsheetId.trim() : '';
+      const sheetName = typeof body.sheetName === 'string' ? body.sheetName.trim() : '';
+      if (!spreadsheetId || !sheetName) return json({ error: 'Provide a spreadsheet ID and sheet tab name.' }, 400);
+      const { data: secret, error: secretError } = await admin.from('google_connection_secrets').select('refresh_token_ciphertext').eq('user_id', user.id).maybeSingle();
+      if (secretError) throw new Error('Your Google connection could not be loaded. Please reconnect Google Sheets.');
+      if (!secret) return json({ error: 'Connect Google Sheets before importing.' }, 400);
+      const token = await googleAccessToken(await decrypt(secret.refresh_token_ciphertext));
+
+      const range = sheetRange(sheetName, 5002);
+      const result = await googleGet(`v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${range}`, token) as { values?: unknown[][] };
+      const values = (result.values || []) as unknown[][];
+      if (!values.length || !values[0].some((value) => String(value ?? '').trim())) return json({ error: 'This sheet is empty or has no header row. Add column headers and try again.' }, 400);
+      if (values.length > 5001) return json({ error: 'This sheet has more than 5,000 data rows.' }, 400);
+      const headers = values[0].map((value) => String(value ?? '').trim());
+      const dataRows = values.slice(1).map((row) => row.map((cell) => String(cell ?? ''))).filter((row) => row.some((cell) => cell.trim()));
+      return json({
+        spreadsheetId,
+        sheetName,
+        headers,
+        rows: dataRows,
+        rowCount: dataRows.length,
+        detectedEntity: headers.length ? detectEntityFromHeaders(headers) : 'clients',
+      });
+    }
+
+    if (body.action === 'sync-multi') {
+      const spreadsheetId = typeof body.spreadsheetId === 'string' ? body.spreadsheetId.trim() : '';
+      const spreadsheetName = typeof body.spreadsheetName === 'string' ? body.spreadsheetName.trim() : '';
+      const tabMappings = body.tabMappings;
+      if (!spreadsheetId) return json({ error: 'Provide a spreadsheet ID.' }, 400);
+      if (!tabMappings || typeof tabMappings !== 'object' || Array.isArray(tabMappings)) return json({ error: 'Provide per-tab mappings.' }, 400);
+
+      const { data: secret, error: secretError } = await admin.from('google_connection_secrets').select('refresh_token_ciphertext').eq('user_id', user.id).maybeSingle();
+      if (secretError) throw new Error('Your Google connection could not be loaded. Please reconnect Google Sheets.');
+      if (!secret) return json({ error: 'Connect Google Sheets before importing.' }, 400);
+      const token = await googleAccessToken(await decrypt(secret.refresh_token_ciphertext));
+
+      const mappings = tabMappings as Record<string, { targetEntity?: string; included?: boolean; mapping?: Record<string, unknown> }>;
+
+      // Process tabs in dependency order: Clients → Invoices → Expenses → Orders
+      const results: Array<{ sheetName: string; targetEntity: string; imported: number; skipped: number }> = [];
+      let totalImported = 0;
+      let totalSkipped = 0;
+
+      for (const targetEntity of ENTITY_IMPORT_ORDER) {
+        for (const [sheetName, mapping] of Object.entries(mappings)) {
+          if (!mapping || mapping.included === false) continue;
+          if (mapping.targetEntity !== targetEntity && mapping.targetEntity !== 'skip') continue;
+          if (mapping.targetEntity === 'skip') continue;
+
+          const target = mapping.targetEntity as Target;
+          const colMapping = mapping.mapping;
+          if (!colMapping || typeof colMapping !== 'object' || Array.isArray(colMapping)) continue;
+
+          const range = sheetRange(sheetName, 5002);
+          const result = await googleGet(`v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${range}`, token) as { values?: unknown[][] };
+          const values = (result.values || []) as unknown[][];
+          if (!values.length || !values[0].some((value) => String(value ?? '').trim())) continue;
+          if (values.length > 5001) continue;
+          const headers = values[0].map((value) => String(value ?? '').trim());
+
+          try {
+            validateMapping(target, headers, colMapping as Record<string, unknown>);
+          } catch {
+            continue; // Skip tabs with invalid mapping
+          }
+
+          const dataRows = values.slice(1) as unknown[][];
+          const records = dataRows
+            .map((row) => row.map((cell) => String(cell ?? '')))
+            .filter((row) => row.some((cell) => cell.trim()))
+            .map((row) => mapRecord(target, user.id, headers, row, colMapping as Record<string, unknown>))
+            .filter((record): record is NonNullable<typeof record> => record !== null);
+
+          let imported = 0;
+          let skipped = Math.max(dataRows.length - records.length, 0);
+          let recordsToImport = records;
+
+          if (recordsToImport.length) {
+            try {
+              const { error } = await admin.from(target).insert(recordsToImport as never[]);
+              if (error) throw new Error(`Import failed for ${sheetName}: ${error.message}`);
+              imported = recordsToImport.length;
+            } catch (err) {
+              console.error(`[google-sheets] sync-multi insert failed for ${sheetName}`, err);
+              skipped += recordsToImport.length;
+              recordsToImport = [];
+            }
+          }
+
+          totalImported += imported;
+          totalSkipped += skipped;
+          results.push({ sheetName, targetEntity: target, imported, skipped });
+        }
+      }
+
+      // Persist tab mappings on the connection record
+      const persistMappings: Record<string, GoogleTabMapping> = {};
+      for (const [sheetName, mapping] of Object.entries(mappings)) {
+        persistMappings[sheetName] = {
+          targetEntity: (mapping.targetEntity as EntityName | 'skip') || 'skip',
+          included: mapping.included !== false,
+          mapping: (mapping.mapping as Record<string, string>) || {},
+        };
+      }
+      const { error: connError } = await admin.from('google_connections').upsert({
+        user_id: user.id,
+        provider: 'google',
+        spreadsheet_id: spreadsheetId,
+        spreadsheet_name: spreadsheetName || null,
+        tab_mappings: persistMappings,
+      }, { onConflict: 'user_id' });
+      if (connError) console.warn('[google-sheets] synced data, but tab_mappings not persisted:', connError.message);
+
+      return json({
+        spreadsheetId,
+        spreadsheetName,
+        results,
+        totalImported,
+        totalSkipped,
+      });
     }
 
     return json({ error: 'Unsupported Google Sheets action.' }, 400);

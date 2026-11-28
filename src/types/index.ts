@@ -2,12 +2,20 @@ export type InvoiceStatus = 'draft' | 'sent' | 'pending' | 'paid' | 'overdue' | 
 export type OrderStatus = 'pending' | 'processing' | 'completed' | 'cancelled';
 export type PaymentMethod = 'bank_transfer' | 'cash' | 'card' | 'check' | 'other';
 
+export type TVARate = '0%' | '7%' | '10%' | '14%' | '20%';
+
+export const TVA_RATES: TVARate[] = ['0%', '7%', '10%', '14%', '20%'];
+
 export interface Profile {
   id: string;
   user_id: string;
   name: string | null;
   email: string | null;
   business_name: string | null;
+  ice?: string | null;
+  if?: string | null;
+  rc?: string | null;
+  default_tva_rate?: TVARate | null;
   created_at: string;
   updated_at: string;
 }
@@ -20,6 +28,10 @@ export interface Client {
   phone: string | null;
   company: string | null;
   address: string | null;
+  ice?: string | null;
+  if?: string | null;
+  rc?: string | null;
+  tva_rate?: TVARate | null;
   notes: string | null;
   created_at: string;
   updated_at: string;
@@ -37,9 +49,11 @@ export interface Invoice {
   issue_date: string;
   due_date: string | null;
   notes: string | null;
+  tva_rate?: TVARate | null;
+  tva_amount?: number | null;
   created_at: string;
   updated_at: string;
-  client?: Pick<Client, 'name' | 'company'> | null;
+  client?: Pick<Client, 'name' | 'company' | 'ice' | 'if' | 'rc' | 'tva_rate'> | null;
 }
 
 export interface Payment {
@@ -62,6 +76,8 @@ export interface Expense {
   category: string;
   amount: number;
   date: string;
+  tva_rate?: TVARate | null;
+  tva_amount?: number | null;
   notes: string | null;
   created_at: string;
 }
@@ -89,8 +105,15 @@ export interface GoogleConnection {
   spreadsheet_name: string | null;
   selected_sheet: string | null;
   scopes: string[];
+  tab_mappings: Record<string, GoogleTabMapping>;
   created_at: string;
   updated_at: string;
+}
+
+export interface GoogleTabMapping {
+  targetEntity: EntityName | 'skip';
+  included: boolean;
+  mapping: Record<string, string>;
 }
 
 export type EntityName = 'clients' | 'invoices' | 'expenses' | 'orders' | 'payments';
@@ -145,4 +168,14 @@ export interface DashboardStats {
   revenue: number;
   outstanding: number;
   expenses: number;
+}
+
+export interface TVASummary {
+  period: string;
+  ht: number;
+  tva_collected: number;
+  tva_deductible: number;
+  net_payable: number;
+  invoice_count: number;
+  expense_count: number;
 }

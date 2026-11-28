@@ -1,16 +1,25 @@
-import { X, Printer, CheckCircle2, Phone, Mail, MapPin, FileText } from 'lucide-react';
+import { X, Printer, Phone, Mail, MapPin, FileText } from 'lucide-react';
 import { useEffect } from 'react';
 import { usePreferences } from '../../context/PreferencesContext';
-import type { Client, Invoice } from '../../types';
+import type { Client, Invoice, TVARate } from '../../types';
 import { formatDate } from '../../lib/utils';
+import { computeTVA, formatTVARate } from '../../lib/tva';
+
+interface SellerTaxInfo {
+  name: string | null;
+  ice: string | null;
+  if: string | null;
+  rc: string | null;
+}
 
 interface InvoicePrintModalProps {
   invoice: Invoice;
   client: Client | null;
+  seller?: SellerTaxInfo | null;
   onClose: () => void;
 }
 
-export function InvoicePrintModal({ invoice, client, onClose }: InvoicePrintModalProps) {
+export function InvoicePrintModal({ invoice, client, seller = null, onClose }: InvoicePrintModalProps) {
   const { language, formatCurrency } = usePreferences();
   const dir = language === 'ar' ? 'rtl' : 'ltr';
 
@@ -26,9 +35,19 @@ export function InvoicePrintModal({ invoice, client, onClose }: InvoicePrintModa
   const clientEmail = client?.email || '';
   const clientPhone = client?.phone || '';
   const clientAddress = client?.address || '';
-  const amount = formatCurrency(invoice.amount);
+  const clientIce = client?.ice || null;
+  const clientIf = client?.if || null;
+  const clientRc = client?.rc || null;
+
+  const sellerName = seller?.name || t('Ledgerly Business', 'Entreprise Ledgerly', 'مؤسسة Ledgerly');
+  const sellerIce = seller?.ice || null;
+  const sellerIf = seller?.if || null;
+  const sellerRc = seller?.rc || null;
+
+  const { ht, tva, ttc } = computeTVA(invoice.amount, invoice.tva_rate ?? null);
   const paid = formatCurrency(invoice.amount_paid || 0);
   const due = formatCurrency(invoice.balance_due ?? invoice.amount);
+  const tvaRateLabel = formatTVARate(invoice.tva_rate, language);
 
   // Auto-print on mount, then close on print dialog dismiss.
   useEffect(() => {
@@ -37,6 +56,16 @@ export function InvoicePrintModal({ invoice, client, onClose }: InvoicePrintModa
     window.addEventListener('afterprint', handleAfterPrint);
     return () => window.removeEventListener('afterprint', handleAfterPrint);
   }, [onClose]);
+
+  const taxLine = (labelEn: string, labelFr: string, labelAr: string, value: string | null) => {
+    if (!value) return null;
+    return (
+      <div style={{ fontSize: 11, color: '#718096', marginTop: 2, display: 'flex', alignItems: 'center', gap: 4 }}>
+        <span style={{ fontSize: 10, color: '#9aa4b2', marginRight: 2 }}>{t(labelEn, labelFr, labelAr)}</span>
+        <span style={{ fontWeight: 600 }}>{value}</span>
+      </div>
+    );
+  };
 
   return (
     <div
@@ -75,20 +104,24 @@ export function InvoicePrintModal({ invoice, client, onClose }: InvoicePrintModa
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <FileText size={22} style={{ color: '#725cea' }} />
               <div>
-                <div style={{ fontSize: 17, fontWeight: 800, letterSpacing: '-0.02em' }}>Ledgerly</div>
+                <div style={{ fontSize: 17, fontWeight: 800, letterSpacing: '-0.02em' }}>{sellerName}</div>
                 <div style={{ fontSize: 11, color: '#718096' }}>{t('Business invoicing', 'Facturation', 'الفوترة التجارية')}</div>
+                {sellerIce && taxLine('ICE', 'ICE', 'المعرف الضريبي', sellerIce)}
+                {sellerIf && taxLine('IF', 'IF', 'المعرف الضريبي', sellerIf)}
+                {sellerRc && taxLine('RC', 'RC', 'السجل التجاري', sellerRc)}
               </div>
             </div>
             <div style={{ textAlign: 'right', fontSize: 12, color: '#556274' }}>
               <div style={{ fontWeight: 700 }}>{t('Invoice', 'Facture', 'الفاتورة')}</div>
               <div style={{ fontWeight: 700, color: '#c53030', marginTop: 2 }}>{invoice.invoice_number}</div>
+              <div style={{ fontSize: 10, color: '#9aa4b2', marginTop: 4 }}>{t(`TVA rate: ${tvaRateLabel}`, `Taux TVA : ${tvaRateLabel}`, `معدل الضريبة المضافة: ${tvaRateLabel}`)}</div>
             </div>
           </div>
 
           <div style={{ marginTop: 20, borderBottom: '2px solid #e8ebf1', paddingBottom: 10, display: 'flex', justifyContent: 'space-between', gap: 20 }}>
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', color: '#9aa4b2', marginBottom: 4 }}>{t('From', 'De', 'من')}</div>
-              <div style={{ fontSize: 13, fontWeight: 700 }}>Ledgerly</div>
+              <div style={{ fontSize: 13, fontWeight: 700 }}>{sellerName}</div>
               <div style={{ fontSize: 11, color: '#718096', marginTop: 2 }}>{t('Invoicing & payments', 'Facturation & paiements', 'الفوترة والمدفوعات')}</div>
             </div>
             <div style={{ minWidth: 0 }}>
@@ -97,6 +130,9 @@ export function InvoicePrintModal({ invoice, client, onClose }: InvoicePrintModa
               {clientEmail && <div style={{ fontSize: 11, color: '#718096', marginTop: 2 }}><Mail size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />{clientEmail}</div>}
               {clientPhone && <div style={{ fontSize: 11, color: '#718096', marginTop: 2 }}><Phone size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />{clientPhone}</div>}
               {clientAddress && <div style={{ fontSize: 11, color: '#718096', marginTop: 2 }}><MapPin size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />{clientAddress}</div>}
+              {clientIce && taxLine('ICE', 'ICE', 'المعرف الضريبي', clientIce)}
+              {clientIf && taxLine('IF', 'IF', 'المعرف الضريبي', clientIf)}
+              {clientRc && taxLine('RC', 'RC', 'السجل التجاري', clientRc)}
             </div>
           </div>
 
@@ -105,13 +141,13 @@ export function InvoicePrintModal({ invoice, client, onClose }: InvoicePrintModa
               <thead>
                 <tr style={{ borderBottom: '2px solid #1a202c' }}>
                   <th style={{ textAlign: 'left', padding: '8px 0', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em' }}>{t('Description', 'Description', 'وصف')}</th>
-                  <th style={{ textAlign: 'right', padding: '8px 0', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', whiteSpace: 'nowrap' }}>{t('Amount', 'Montant', 'المبلغ')}</th>
+                  <th style={{ textAlign: 'right', padding: '8px 0', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', whiteSpace: 'nowrap' }}>{t('Amount HT', 'Montant HT', 'المبلغ ض.أ')}</th>
                 </tr>
               </thead>
               <tbody>
                 <tr style={{ borderBottom: '1px solid #e8ebf1' }}>
                   <td style={{ padding: '10px 0', verticalAlign: 'top' }}>{invoice.invoice_number}</td>
-                  <td style={{ textAlign: 'right', padding: '10px 0', verticalAlign: 'top', fontWeight: 700 }}>{amount}</td>
+                  <td style={{ textAlign: 'right', padding: '10px 0', verticalAlign: 'top', fontWeight: 700 }}>{formatCurrency(ht)}</td>
                 </tr>
               </tbody>
             </table>
@@ -119,12 +155,18 @@ export function InvoicePrintModal({ invoice, client, onClose }: InvoicePrintModa
 
           <div style={{ marginTop: 18, display: 'flex', justifyContent: 'flex-end', gap: 12 }}>
             <div style={{ textAlign: 'right' }}>
-              <div style={{ fontSize: 11, color: '#9aa4b2' }}>{t('Subtotal', 'Sous-total', 'المجموع الفرعي')}</div>
-              <div style={{ fontSize: 13, fontWeight: 700 }}>{amount}</div>
+              <div style={{ fontSize: 11, color: '#9aa4b2' }}>{t('Subtotal (HT)', 'Sous-total (HT)', 'المجموع الفرعي (ض.أ)')}</div>
+              <div style={{ fontSize: 13, fontWeight: 700 }}>{formatCurrency(ht)}</div>
             </div>
+            {invoice.tva_rate && (
+              <div style={{ textAlign: 'right', borderLeft: '1px solid #e8ebf1', paddingLeft: 16, minWidth: 140 }}>
+                <div style={{ fontSize: 11, color: '#9aa4b2' }}>{t('TVA', 'TVA', 'الضريبة المضافة')}</div>
+                <div style={{ fontSize: 13, fontWeight: 700 }}>{formatCurrency(tva)}</div>
+              </div>
+            )}
             <div style={{ textAlign: 'right', borderLeft: '1px solid #e8ebf1', paddingLeft: 16, minWidth: 140 }}>
-              <div style={{ fontSize: 11, color: '#9aa4b2' }}>{t('Amount due', 'Montant dû', 'المبلغ المستحق')}</div>
-              <div style={{ fontSize: 15, fontWeight: 800, color: invoice.status === 'paid' ? '#2db47a' : '#c53030' }}>{due}</div>
+              <div style={{ fontSize: 11, color: '#9aa4b2' }}>{t('Total (TTC)', 'Total (TTC)', 'المجموع (ش.ض)')}</div>
+              <div style={{ fontSize: 15, fontWeight: 800, color: invoice.status === 'paid' ? '#2db47a' : '#c53030' }}>{formatCurrency(ttc)}</div>
             </div>
           </div>
 

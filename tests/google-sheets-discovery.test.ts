@@ -10,10 +10,18 @@ describe('google-sheets Edge Function (no direct URL/ID ingestion)', () => {
   const fnPath = path.resolve('supabase/functions/google-sheets/index.ts');
   const fn = fs.readFileSync(fnPath, 'utf8');
 
-  it('does not expose list-tabs/preview or extractSpreadsheetId', () => {
+  it('does not expose URL/ID paste ingestion or Drive discovery', () => {
     expect(fn).not.toMatch(/extractSpreadsheetId/);
-    expect(fn).not.toMatch(/list-tabs/);
-    expect(fn).not.toMatch(/action === 'preview'/);
+    expect(fn).not.toMatch(/loadTabsFromUrl/);
+    expect(fn).not.toMatch(/list-spread/);
+    expect(fn).not.toMatch(/drive\/v3/);
+    expect(fn).not.toMatch(/drive\.readonly/);
+  });
+
+  it('supports multi-tab list-tabs and preview-tab actions', () => {
+    expect(fn).toMatch(/action === 'list-tabs'/);
+    expect(fn).toMatch(/action === 'preview-tab'/);
+    expect(fn).toMatch(/action === 'sync-multi'/);
   });
 
   it('keeps sync and disconnect actions only', () => {

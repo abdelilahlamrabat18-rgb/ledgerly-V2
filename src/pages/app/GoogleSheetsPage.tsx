@@ -5,6 +5,7 @@ import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
 import { usePreferences } from '../../context/PreferencesContext';
 import { createEntitiesBatch, deleteEntity, entityFields, listEntity } from '../../services/dataService';
+import { listGoogleTabs, previewGoogleTab, syncGoogleTabs, startGoogleConnection, disconnectGoogle, loadGoogleConnection, type GoogleConnection, type GoogleTabInfo, type GoogleTabMapping, type GoogleSyncResult } from '../../services/googleSheets';
 import { toCSV, downloadCSV } from '../../lib/export';
 import { differenceInDays, parseISO } from 'date-fns';
 import type { EntityName, ImportFileFormat } from '../../types';
@@ -543,6 +544,22 @@ export function GoogleSheetsPage() {
   const [structuralWarning, setStructuralWarning] = useState<string | null>(null);
   const [singleImportSuccess, setSingleImportSuccess] = useState<{ imported: number; sheetName: string; remainingTabs: string[] } | null>(null);
 
+  // Google Sheets multi-tab connection state
+  const [googleConnection, setGoogleConnection] = useState<GoogleConnection | null>(null);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [googleError, setGoogleError] = useState<string | null>(null);
+  const [googleTabs, setGoogleTabs] = useState<GoogleTabInfo[]>([]);
+  type GoogleTabState = {
+    targetEntity: EntityName | 'skip';
+    included: boolean;
+    mapping: Record<string, string>;
+    headers: string[];
+    detectedEntity: EntityName;
+  };
+  const [googleTabStates, setGoogleTabStates] = useState<Record<string, GoogleTabState>>({});
+  const [googleSyncing, setGoogleSyncing] = useState(false);
+  const [googleSyncResult, setGoogleSyncResult] = useState<GoogleSyncResult | null>(null);
+
   // Load persisted workbook session on mount
   useEffect(() => {
     const session = loadWorkbookSession();
@@ -583,6 +600,20 @@ export function GoogleSheetsPage() {
       clearWorkbookSession();
     }
   }, [fileName, fileFormat, sheetNames, sheetStates, selectedSheet]);
+
+  // Load Google Sheets connection on mount
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const conn = await loadGoogleConnection();
+        if (!cancelled) setGoogleConnection(conn);
+      } catch {
+        if (!cancelled) setGoogleConnection(null);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
   function resetMappingState(nextTarget?: EntityName) {
     setImportTarget(nextTarget ?? 'clients');
@@ -1140,6 +1171,139 @@ export function GoogleSheetsPage() {
       setShowImportConfirm(false);
     }
   }
+  // Google Sheets multi-tab connection handlers
+  async function connectGoogle() {
+    setGoogleError(null);
+    try {
+      const { url } = await startGoogleConnection();
+      window.location.href = url;
+    } catch (err) {
+      setGoogleError(err instanceof Error ? err.message : 'Could not start Google connection.');
+    }
+  }
+
+  async function handleDisconnectGoogle() {
+    setGoogleError(null);
+    try {
+      await disconnectGoogle();
+      setGoogleConnection(null);
+      setGoogleTabs([]);
+      setGoogleTabStates({});
+      setGoogleSyncResult(null);
+      toast('Google Sheets disconnected.', 'success');
+    } catch (err) {
+      setGoogleError(err instanceof Error ? err.message : 'Could not disconnect Google Sheets.');
+    }
+  }
+
+  async function loadGoogleTabs() {
+    if (!googleConnection?.spreadsheet_id) {
+      setGoogleError('No spreadsheet connected.');
+      return;
+    }
+    setGoogleLoading(true);
+    setGoogleError(null);
+    try {
+      const result = await listGoogleTabs(googleConnection.spreadsheet_id);
+      setGoogleTabs(result.sheets);
+      const savedMappings = googleConnection.tab_mappings || {};
+      const states: Record<string, GoogleTabState> = {};
+      for (const sheet of result.sheets) {
+        const saved = savedMappings[sheet.sheetName];
+        const target = (saved?.targetEntity as EntityName | 'skip') || sheet.detectedEntity;
+        states[sheet.sheetName] = {
+          targetEntity: target,
+          included: saved?.included !== false,
+          mapping: saved?.mapping || autoMapHeaders(sheet.headers, target as EntityName),
+          headers: sheet.headers,
+          detectedEntity: sheet.detectedEntity,
+        };
+      }
+      setGoogleTabStates(states);
+    } catch (err) {
+      setGoogleError(err instanceof Error ? err.message : 'Could not load spreadsheet tabs.');
+    } finally {
+      setGoogleLoading(false);
+    }
+  }
+
+  function updateGoogleTabTarget(sheetName: string, target: EntityName | 'skip') {
+    setGoogleTabStates((prev) => {
+      const state = prev[sheetName];
+      if (!state) return prev;
+      return { ...prev, [sheetName]: { ...state, targetEntity: target, mapping: target === 'skip' ? {} : autoMapHeaders(state.headers, target as EntityName) } };
+    });
+  }
+
+  function toggleGoogleTabIncluded(sheetName: string) {
+    setGoogleTabStates((prev) => {
+      const state = prev[sheetName];
+      if (!state) return prev;
+      return { ...prev, [sheetName]: { ...state, included: !state.included } };
+    });
+  }
+
+  function updateGoogleTabMapping(sheetName: string, field: string, header: string) {
+    setGoogleTabStates((prev) => {
+      const state = prev[sheetName];
+      if (!state) return prev;
+      return { ...prev, [sheetName]: { ...state, mapping: { ...state.mapping, [field]: header } } };
+    });
+  }
+
+  async function previewGoogleSheetTab(sheetName: string) {
+    if (!googleConnection?.spreadsheet_id) return;
+    setGoogleError(null);
+    try {
+      const preview = await previewGoogleTab(googleConnection.spreadsheet_id, sheetName);
+      setGoogleTabStates((prev) => {
+        const state = prev[sheetName];
+        if (!state) return prev;
+        return { ...prev, [sheetName]: { ...state, headers: preview.headers, detectedEntity: preview.detectedEntity } };
+      });
+    } catch (err) {
+      setGoogleError(err instanceof Error ? err.message : 'Could not preview this tab.');
+    }
+  }
+
+  async function syncGoogleSheets() {
+    if (!googleConnection?.spreadsheet_id) {
+      setGoogleError('No spreadsheet connected.');
+      return;
+    }
+    const includedTabs = Object.entries(googleTabStates).filter(([, state]) => state.included && state.targetEntity !== 'skip');
+    if (includedTabs.length === 0) {
+      setGoogleError('No tabs selected for import. Enable at least one tab and set its entity type.');
+      return;
+    }
+    // Validate all mappings
+    for (const [sheetName, state] of includedTabs) {
+      const err = validateMapping(state.targetEntity as EntityName, state.headers, state.mapping);
+      if (err) {
+        setGoogleError(`Tab "${sheetName}": ${err}`);
+        return;
+      }
+    }
+    setGoogleSyncing(true);
+    setGoogleError(null);
+    setGoogleSyncResult(null);
+    try {
+      const result = await syncGoogleTabs(googleConnection.spreadsheet_id, googleConnection.spreadsheet_name, googleTabStates as Record<string, GoogleTabMapping>);
+      setGoogleSyncResult(result);
+      if (result.totalImported > 0) {
+        toast(`Imported ${result.totalImported} row(s) across ${result.results.length} tab(s).`, 'success');
+        window.dispatchEvent(new Event('ledgerly:data-updated'));
+      } else {
+        toast('No valid rows were imported. Check your mapping and data.', 'error');
+      }
+    } catch (err) {
+      setGoogleError(err instanceof Error ? err.message : 'Sync failed.');
+      toast(err instanceof Error ? err.message : 'Sync failed.', 'error');
+    } finally {
+      setGoogleSyncing(false);
+    }
+  }
+
   function toggleDecline(source: ImportSource) {
     const nextStatus: ImportSource['status'] = source.status === 'active' ? 'declined' : 'active';
     const declined = loadDeclinedRecordIds();
@@ -1327,6 +1491,162 @@ export function GoogleSheetsPage() {
         )}
         {fileError && <div className="notice" style={{ marginTop: 12, borderColor: '#e95f67' }}>{fileError}</div>}
         {structuralWarning && <div className="notice" style={{ marginTop: 12, borderColor: '#f59e0b' }}>{structuralWarning}</div>}
+      </section>
+
+      <section className="card" style={{ padding: 20, marginBottom: 18 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>
+          <div>
+            <h3 style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 600, color: '#2d3748' }}>Google Sheets</h3>
+            <p style={{ margin: '0 0 14px', fontSize: 12, color: '#718096' }}>Connect a Google Sheet and import multiple tabs into Clients, Invoices, Expenses, or Orders in one sync.</p>
+          </div>
+        </div>
+
+        {!googleConnection && (
+          <div style={{ padding: '28px 16px', textAlign: 'center', background: '#fafbfc', borderRadius: 10, border: '1px dashed #e8ebf1' }}>
+            <div style={{ fontSize: 28, marginBottom: 8 }}>📊</div>
+            <p style={{ margin: '0 0 6px', fontSize: 14, fontWeight: 500, color: '#3d4852' }}>Google Sheets not connected</p>
+            <p style={{ margin: '0 0 16px', fontSize: 12, color: '#718096' }}>Connect your Google account to import data directly from a Google Sheet.</p>
+            {googleError && <div style={{ marginBottom: 12, color: '#e53e3e', fontSize: 11 }}>{googleError}</div>}
+            <button
+              type="button"
+              className="button button-primary"
+              onClick={connectGoogle}
+              disabled={googleLoading}
+              style={{ fontWeight: 600 }}
+            >
+              {googleLoading ? 'Connecting…' : 'Connect Google Sheets'}
+            </button>
+          </div>
+        )}
+
+        {googleConnection && (
+          <>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
+              <div style={{ fontSize: 11, color: '#718096' }}>
+                Connected: <strong>{googleConnection.spreadsheet_name || googleConnection.spreadsheet_id}</strong>
+              </div>
+              <button
+                type="button"
+                className="button button-ghost"
+                onClick={handleDisconnectGoogle}
+                style={{ fontSize: 11, fontWeight: 500, color: '#e53e3e' }}
+              >
+                Disconnect
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 14, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="button button-secondary"
+                onClick={loadGoogleTabs}
+                disabled={googleLoading || !googleConnection.spreadsheet_id}
+                style={{ fontWeight: 600 }}
+              >
+                {googleLoading ? 'Loading tabs…' : 'Load Tabs'}
+              </button>
+              {googleError && <span style={{ fontSize: 11, color: '#e53e3e' }}>{googleError}</span>}
+            </div>
+
+            {googleTabs.length > 0 && (
+              <>
+                <div style={{ marginBottom: 10, fontSize: 12, fontWeight: 600, color: '#2d3748' }}>Tabs & entity mapping</div>
+                <div style={{ border: '1px solid #e8ebf1', borderRadius: 8, overflow: 'hidden' }}>
+                  {googleTabs.map((tab) => {
+                    const state = googleTabStates[tab.sheetName];
+                    const target = state?.targetEntity || tab.detectedEntity;
+                    const isReady = true;
+                    return (
+                      <div
+                        key={tab.sheetName}
+                        style={{
+                          borderBottom: '1px solid #e8ebf1',
+                          padding: '10px 14px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 10,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={state?.included !== false}
+                          onChange={() => toggleGoogleTabIncluded(tab.sheetName)}
+                          disabled={!state?.headers?.length}
+                          style={{ accentColor: '#2db47a', width: 16, height: 16, flexShrink: 0 }}
+                        />
+                        <div style={{ minWidth: 150, flex: 1, fontSize: 11, fontWeight: 600, color: '#2d3748' }}>
+                          {tab.sheetName}
+                          {state?.detectedEntity && state.detectedEntity !== target && (
+                            <span style={{ fontSize: 9, color: '#5b3bd6', background: '#f0edff', padding: '1px 6px', borderRadius: 4, marginLeft: 6 }}>{`detected: ${state.detectedEntity}`}</span>
+                          )}
+                          <div style={{ fontSize: 10, color: '#9aa4b2', marginTop: 2 }}>{tab.headers.length} column(s) · {state?.headers?.length || 0} mapped</div>
+                        </div>
+                        <select
+                          value={target}
+                          onChange={(e) => updateGoogleTabTarget(tab.sheetName, e.target.value as EntityName | 'skip')}
+                          disabled={!state?.headers?.length}
+                          style={{ padding: '6px 8px', fontSize: 10, minWidth: 140 }}
+                        >
+                          <option value="skip">Skip</option>
+                          {ENTITY_OPTIONS.map((o) => (
+                            <option key={o.value} value={o.value}>{o.label}</option>
+                          ))}
+                        </select>
+                        {state?.headers?.length && state?.targetEntity !== 'skip' && (
+                          <button
+                            type="button"
+                            onClick={() => void previewGoogleSheetTab(tab.sheetName)}
+                            disabled={googleLoading}
+                            style={{ padding: '6px 10px', fontSize: 10, fontWeight: 500, background: '#f0edff', color: '#5b3bd6', border: '1px solid #dcd5f7', borderRadius: 6 }}
+                          >
+                            Preview
+                          </button>
+                        )}
+                        <span style={{ fontSize: 10, color: state?.included && state?.targetEntity !== 'skip' ? '#1e4d36' : '#9aa4b2', fontWeight: 600 }}>
+                          {state?.included && state?.targetEntity !== 'skip' ? 'Included' : 'Excluded'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {Object.values(googleTabStates).some((s) => s.included && s.targetEntity !== 'skip') && (
+                  <div style={{ marginTop: 14, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="button button-primary"
+                      onClick={syncGoogleSheets}
+                      disabled={googleSyncing}
+                      style={{ fontWeight: 600 }}
+                    >
+                      {googleSyncing ? 'Syncing…' : 'Import All Selected Tabs'}
+                    </button>
+                    {googleSyncResult && (
+                      <div style={{ fontSize: 11, color: '#2d3748', fontWeight: 600 }}>
+                        {googleSyncResult.totalImported} row(s) imported across {googleSyncResult.results.length} tab(s)
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {googleSyncResult && googleSyncResult.results.length > 0 && (
+                  <div style={{ marginTop: 12, border: '1px solid #e8ebf1', borderRadius: 8, overflow: 'hidden' }}>
+                    <div style={{ padding: '10px 14px', borderBottom: '1px solid #e8ebf1', fontSize: 12, fontWeight: 600, color: '#2d3748' }}>Sync results</div>
+                    <div style={{ padding: '10px 14px', display: 'grid', gap: 8 }}>
+                      {googleSyncResult.results.map((r) => (
+                        <div key={r.sheetName} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#556274' }}>
+                          <div>{r.sheetName} → {r.targetEntity}</div>
+                          <div>{r.imported} imported · {r.skipped} skipped</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </>
+        )}
       </section>
 
       <section className="card" style={{ padding: 20, marginBottom: 18 }}>
