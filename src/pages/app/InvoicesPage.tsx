@@ -10,15 +10,14 @@ import { useEntity } from '../../hooks/useBusinessData';
 import { useAuth } from '../../context/AuthContext';
 import { usePreferences } from '../../context/PreferencesContext';
 import { useToast } from '../../context/ToastContext';
-import type { Client, Invoice, InvoiceStatus, TVARate } from '../../types';
+import type { Client, Invoice, InvoiceLineItem, InvoiceStatus, TVARate } from '../../types';
 import { formatDate, today, validateAmount } from '../../lib/utils';
-import { suggestNextInvoiceNumber, TVA_RATES } from '../../lib/tva';
-import { computeTVA } from '../../lib/tva';
+import { suggestNextInvoiceNumber, TVA_RATES, computeLineItemTotals, computeTVA } from '../../lib/tva';
 import { toCSV, downloadCSV } from '../../lib/export';
 import { formatWhatsAppReminderMessage } from '../../lib/whatsapp';
 
-type InvoiceForm = { invoice_number: string; client_id: string; amount: string; status: InvoiceStatus; issue_date: string; due_date: string; notes: string; tva_rate: TVARate | null; tva_amount: number | null };
-const emptyForm: InvoiceForm = { invoice_number: '', client_id: '', amount: '', status: 'pending', issue_date: today(), due_date: '', notes: '', tva_rate: null, tva_amount: null };
+type InvoiceForm = { invoice_number: string; client_id: string; amount: string; status: InvoiceStatus; issue_date: string; due_date: string; notes: string; tva_rate: TVARate | null; tva_amount: number | null; line_items: InvoiceLineItem[] };
+const emptyForm: InvoiceForm = { invoice_number: '', client_id: '', amount: '', status: 'pending', issue_date: today(), due_date: '', notes: '', tva_rate: null, tva_amount: null, line_items: [] };
 
 export function InvoicesPage() {
   const invoices = useEntity<Invoice>('invoices');
@@ -43,7 +42,7 @@ export function InvoicesPage() {
   const filtered = useMemo(() => invoices.items.filter((invoice) => (status === 'all' || invoice.status === status) && `${invoice.invoice_number} ${invoice.client?.name || ''} ${invoice.client?.company || ''}`.toLowerCase().includes(query.toLowerCase())), [invoices.items, query, status]);
 
 function openCreate() { setSelected(null); setForm({ ...emptyForm, invoice_number: suggestNextInvoiceNumber(invoices.items) }); setModal(true); }
-function openEdit(invoice: Invoice) { setSelected(invoice); setForm({ invoice_number: invoice.invoice_number, client_id: invoice.client_id || '', amount: String(invoice.amount), status: invoice.status, issue_date: invoice.issue_date, due_date: invoice.due_date || '', notes: invoice.notes || '', tva_rate: invoice.tva_rate ?? null, tva_amount: invoice.tva_amount ?? null }); setModal(true); }
+function openEdit(invoice: Invoice) { setSelected(invoice); setForm({ invoice_number: invoice.invoice_number, client_id: invoice.client_id || '', amount: String(invoice.amount), status: invoice.status, issue_date: invoice.issue_date, due_date: invoice.due_date || '', notes: invoice.notes || '', tva_rate: invoice.tva_rate ?? null, tva_amount: invoice.tva_amount ?? null, line_items: invoice.line_items || [] }); setModal(true); }
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -53,7 +52,7 @@ function openEdit(invoice: Invoice) { setSelected(invoice); setForm({ invoice_nu
     if (amount === null) { toast('Enter a valid invoice amount.', 'error'); return; }
     setSaving(true);
     try {
-      const payload = { ...form, amount, client_id: form.client_id || null, due_date: form.due_date || null, tva_rate: form.tva_rate, tva_amount: form.tva_amount };
+      const payload = { ...form, amount, client_id: form.client_id || null, due_date: form.due_date || null, tva_rate: form.tva_rate, tva_amount: form.tva_amount, line_items: form.line_items };
       if (selected) { await invoices.update(selected.id, payload); toast('Invoice updated.'); }
       else { await invoices.create(payload); toast('Invoice added.'); }
       setModal(false);
@@ -331,18 +330,76 @@ function openEdit(invoice: Invoice) { setSelected(invoice); setForm({ invoice_nu
 }
 
 function InvoiceModal({ form, setForm, clients, selected, saving, onClose, onSubmit }: { form: InvoiceForm; setForm: (form: InvoiceForm) => void; clients: Client[]; selected: boolean; saving: boolean; onClose: () => void; onSubmit: (event: React.FormEvent) => void }) {
-  const { formatCurrency } = usePreferences();
+  const { formatCurrency, language } = usePreferences();
+  const t = (en: string, fr: string, ar: string): string => {
+    switch (language) {
+      case 'fr': return fr;
+      case 'ar': return ar;
+      default: return en;
+    }
+  };
+  const [lineItems, setLineItems] = useState<InvoiceLineItem[]>(form.line_items || []);
+
+  useEffect(() => {
+    setLineItems(form.line_items || []);
+  }, [form.line_items]);
+
   const amount = validateAmount(form.amount);
   const rate = form.tva_rate;
-  const { ht, tva, ttc } = amount !== null ? computeTVA(amount, rate) : { ht: 0, tva: 0, ttc: 0 };
+  const hasLineItems = lineItems.length > 0;
+  let ht: number, tva: number, ttc: number;
+  let subtotal = 0;
+  if (hasLineItems) {
+    const calc = computeLineItemTotals(lineItems, rate);
+    ht = calc.subtotal;
+    tva = calc.tva;
+    ttc = calc.total;
+    subtotal = calc.subtotal;
+  } else if (amount !== null) {
+    const result = computeTVA(amount, rate);
+    ht = result.ht;
+    tva = result.tva;
+    ttc = result.ttc;
+  } else {
+    ht = 0; tva = 0; ttc = 0;
+  }
 
   useEffect(() => {
     if (amount !== null && tva !== (form.tva_amount ?? 0)) {
       setForm({ ...form, tva_amount: tva });
     }
-  }, [amount, tva, form.tva_amount, form]);
+    if (hasLineItems && subtotal !== (amount !== null ? amount : null)) {
+      setForm({ ...form, amount: String(subtotal) });
+    }
+  }, [amount, tva, form.tva_amount, form, hasLineItems, subtotal, lineItems.length]);
 
   const field = (key: keyof InvoiceForm, value: string | null) => setForm({ ...form, [key]: value });
+
+  const addLineItem = () => {
+    const newItem: InvoiceLineItem = { id: `li-${Date.now()}`, description: '', quantity: 1, unit_price: 0, line_total: 0 };
+    const next = [...lineItems, newItem];
+    setLineItems(next);
+    setForm({ ...form, line_items: next });
+  };
+
+  const removeLineItem = (id: string) => {
+    const next = lineItems.filter((item) => item.id !== id);
+    setLineItems(next);
+    setForm({ ...form, line_items: next });
+  };
+
+  const updateLineItemField = (id: string, key: 'description' | 'quantity' | 'unit_price', value: string | number) => {
+    const next = lineItems.map((item) => {
+      if (item.id !== id) return item;
+      const updated: InvoiceLineItem = { ...item, [key]: value };
+      if (key === 'quantity' || key === 'unit_price') {
+        updated.line_total = Math.round(Number(updated.quantity) * Number(updated.unit_price) * 100) / 100;
+      }
+      return updated;
+    });
+    setLineItems(next);
+    setForm({ ...form, line_items: next });
+  };
 
   return (
     <Modal title={selected ? 'Edit invoice' : 'Add an invoice'} subtitle="Capture the details you need to get paid on time." onClose={onClose}>
@@ -350,7 +407,50 @@ function InvoiceModal({ form, setForm, clients, selected, saving, onClose, onSub
         <div className="form-grid">
           <label className="form-field"><span className="form-label">Invoice number <em>*</em></span><input className="form-input" required value={form.invoice_number} onChange={(e) => field('invoice_number', e.target.value)} /></label>
           <label className="form-field"><span className="form-label">Client</span><select className="form-select" value={form.client_id} onChange={(e) => field('client_id', e.target.value)}><option value="">Unassigned</option>{clients.map((client) => <option key={client.id} value={client.id}>{client.company || client.name}</option>)}</select></label>
-          <label className="form-field"><span className="form-label">Amount (HT) <em>*</em></span><input className="form-input" required min="0" step="0.01" type="number" value={form.amount} onChange={(e) => field('amount', e.target.value)} placeholder="0.00" /></label>
+
+          <div className="form-field full">
+            <span className="form-label">Line items <em>*</em></span>
+            <div style={{ border: '1px solid #e8ebf1', borderRadius: 8, overflow: 'hidden', marginTop: 4 }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                <thead>
+                  <tr style={{ borderBottom: '2px solid #1a202c', background: '#f8fafc' }}>
+                    <th style={{ textAlign: 'left', padding: '8px 10px', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em' }}>{t('Description', 'Description', 'وصف')}</th>
+                    <th style={{ textAlign: 'right', padding: '8px 10px', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', whiteSpace: 'nowrap' }}>{t('Qty', 'Qté', 'الكمية')}</th>
+                    <th style={{ textAlign: 'right', padding: '8px 10px', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', whiteSpace: 'nowrap' }}>{t('Unit price', 'Prix unitaire', 'سعر الوحدة')}</th>
+                    <th style={{ textAlign: 'right', padding: '8px 10px', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', whiteSpace: 'nowrap' }}>{t('Line total', 'Total de ligne', 'المجموع الفرعي للسطر')}</th>
+                    <th style={{ padding: '8px 6px', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em' }}></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {lineItems.map((item) => (
+                    <tr key={item.id} style={{ borderBottom: '1px solid #e8ebf1' }}>
+                      <td style={{ padding: '10px', verticalAlign: 'top' }}>
+                        <input className="form-input" value={item.description} onChange={(e) => updateLineItemField(item.id, 'description', e.target.value)} placeholder="Service or product…" />
+                      </td>
+                      <td style={{ padding: '10px', verticalAlign: 'top', textAlign: 'right' }}>
+                        <input className="form-input" type="number" min="0" step="1" value={String(item.quantity)} onChange={(e) => updateLineItemField(item.id, 'quantity', e.target.value)} placeholder="1" style={{ width: 70 }} />
+                      </td>
+                      <td style={{ padding: '10px', verticalAlign: 'top', textAlign: 'right' }}>
+                        <input className="form-input" type="number" min="0" step="0.01" value={String(item.unit_price)} onChange={(e) => updateLineItemField(item.id, 'unit_price', e.target.value)} placeholder="0.00" style={{ width: 100 }} />
+                      </td>
+                      <td style={{ padding: '10px', verticalAlign: 'top', textAlign: 'right', fontWeight: 600 }}>{formatCurrency(item.line_total)}</td>
+                      <td style={{ padding: '10px', verticalAlign: 'top', textAlign: 'right' }}>
+                        <button type="button" className="button button-ghost" onClick={() => removeLineItem(item.id)} style={{ padding: 4, fontSize: 10 }}><X size={12} /></button>
+                      </td>
+                    </tr>
+                  ))}
+                  {lineItems.length === 0 && (
+                    <tr>
+                      <td colSpan={5} style={{ padding: 20, textAlign: 'center', color: '#9aa4b2', fontSize: 11 }}>{t('No line items added yet. Add items below.', 'Aucune ligne ajoutée. Ajoutez des articles ci-dessous.', 'لم تتم إضافة أي عناصر بعد. أضف العناصر أدناه.')}</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <button type="button" className="button button-secondary" onClick={addLineItem} style={{ marginTop: 8, width: '100%', fontSize: 11, padding: '6px 12px' }}><Plus size={12} style={{ marginRight: 6 }} />{t('Add line item', 'Ajouter une ligne', 'إضافة بند')}</button>
+          </div>
+
+          <label className="form-field"><span className="form-label">{hasLineItems ? 'Amount (HT) — computed from line items' : 'Amount (HT) <em>*</em>'}</span><input className="form-input" min="0" step="0.01" type="number" value={form.amount} onChange={(e) => { field('amount', e.target.value); setLineItems([]); setForm({ ...form, line_items: [] }); }} placeholder="0.00" /></label>
           <label className="form-field"><span className="form-label">TVA rate</span><select className="form-select" value={form.tva_rate || ''} onChange={(e) => field('tva_rate', (e.target.value || null) as TVARate | null)}><option value="">None</option>{TVA_RATES.map((rate) => <option key={rate} value={rate}>{rate}</option>)}</select></label>
           <div className="form-field full" style={{ background: '#f2fbf7', border: '1px solid #e8f4ee', borderRadius: 8, padding: 12, marginTop: 8 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, fontSize: 12, color: '#556274' }}>

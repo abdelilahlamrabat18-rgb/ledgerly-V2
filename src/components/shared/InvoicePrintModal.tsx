@@ -1,9 +1,9 @@
 import { X, Printer, Phone, Mail, MapPin, FileText } from 'lucide-react';
 import { useEffect } from 'react';
 import { usePreferences } from '../../context/PreferencesContext';
-import type { Client, Invoice, TVARate } from '../../types';
+import type { Client, Invoice, InvoiceLineItem, TVARate } from '../../types';
 import { formatDate } from '../../lib/utils';
-import { computeTVA, formatTVARate } from '../../lib/tva';
+import { computeTVA, formatTVARate, computeLineItemTotals } from '../../lib/tva';
 
 interface SellerTaxInfo {
   name: string | null;
@@ -44,7 +44,20 @@ export function InvoicePrintModal({ invoice, client, seller = null, onClose }: I
   const sellerIf = seller?.if || null;
   const sellerRc = seller?.rc || null;
 
-  const { ht, tva, ttc } = computeTVA(invoice.amount, invoice.tva_rate ?? null);
+  const lineItems: InvoiceLineItem[] = invoice.line_items || [];
+  const hasLineItems = lineItems.length > 0;
+  let ht: number, tva: number, ttc: number;
+  if (hasLineItems) {
+    const calc = computeLineItemTotals(lineItems, invoice.tva_rate ?? null);
+    ht = calc.subtotal;
+    tva = calc.tva;
+    ttc = calc.total;
+  } else {
+    const result = computeTVA(invoice.amount, invoice.tva_rate ?? null);
+    ht = result.ht;
+    tva = result.tva;
+    ttc = result.ttc;
+  }
   const paid = formatCurrency(invoice.amount_paid || 0);
   const due = formatCurrency(invoice.balance_due ?? invoice.amount);
   const tvaRateLabel = formatTVARate(invoice.tva_rate, language);
@@ -141,14 +154,29 @@ export function InvoicePrintModal({ invoice, client, seller = null, onClose }: I
               <thead>
                 <tr style={{ borderBottom: '2px solid #1a202c' }}>
                   <th style={{ textAlign: 'left', padding: '8px 0', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em' }}>{t('Description', 'Description', 'وصف')}</th>
-                  <th style={{ textAlign: 'right', padding: '8px 0', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', whiteSpace: 'nowrap' }}>{t('Amount HT', 'Montant HT', 'المبلغ ض.أ')}</th>
+                  <th style={{ textAlign: 'right', padding: '8px 0', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', whiteSpace: 'nowrap' }}>{t('Qty', 'Qté', 'الكمية')}</th>
+                  <th style={{ textAlign: 'right', padding: '8px 0', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', whiteSpace: 'nowrap' }}>{t('Unit price', 'Prix unitaire', 'سعر الوحدة')}</th>
+                  <th style={{ textAlign: 'right', padding: '8px 0', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', whiteSpace: 'nowrap' }}>{t('Line total', 'Total de ligne', 'المجموع الفرعي للسطر')}</th>
                 </tr>
               </thead>
               <tbody>
-                <tr style={{ borderBottom: '1px solid #e8ebf1' }}>
-                  <td style={{ padding: '10px 0', verticalAlign: 'top' }}>{invoice.invoice_number}</td>
-                  <td style={{ textAlign: 'right', padding: '10px 0', verticalAlign: 'top', fontWeight: 700 }}>{formatCurrency(ht)}</td>
-                </tr>
+                {hasLineItems ? (
+                  lineItems.map((item) => (
+                    <tr key={item.id} style={{ borderBottom: '1px solid #e8ebf1' }}>
+                      <td style={{ padding: '10px 0', verticalAlign: 'top' }}>{item.description}</td>
+                      <td style={{ textAlign: 'right', padding: '10px 0', verticalAlign: 'top' }}>{item.quantity}</td>
+                      <td style={{ textAlign: 'right', padding: '10px 0', verticalAlign: 'top' }}>{formatCurrency(item.unit_price)}</td>
+                      <td style={{ textAlign: 'right', padding: '10px 0', verticalAlign: 'top', fontWeight: 700 }}>{formatCurrency(item.line_total)}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr style={{ borderBottom: '1px solid #e8ebf1' }}>
+                    <td style={{ padding: '10px 0', verticalAlign: 'top' }}>{invoice.invoice_number}</td>
+                    <td style={{ textAlign: 'right', padding: '10px 0', verticalAlign: 'top' }}>{1}</td>
+                    <td style={{ textAlign: 'right', padding: '10px 0', verticalAlign: 'top' }}>{formatCurrency(ht)}</td>
+                    <td style={{ textAlign: 'right', padding: '10px 0', verticalAlign: 'top', fontWeight: 700 }}>{formatCurrency(ht)}</td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>

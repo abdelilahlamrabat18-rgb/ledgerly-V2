@@ -40,6 +40,14 @@ export interface Client {
   updated_at: string;
 }
 
+export interface InvoiceLineItem {
+  id: string;
+  description: string;
+  quantity: number;
+  unit_price: number;
+  line_total: number;
+}
+
 export interface Invoice {
   id: string;
   user_id: string;
@@ -54,6 +62,7 @@ export interface Invoice {
   notes: string | null;
   tva_rate?: TVARate | null;
   tva_amount?: number | null;
+  line_items?: InvoiceLineItem[] | null;
   created_at: string;
   updated_at: string;
   client?: Pick<Client, 'name' | 'company' | 'ice' | 'if' | 'rc' | 'tva_rate'> | null;

@@ -1,4 +1,4 @@
-import type { Invoice, Expense, TVASummary, TVARate } from '../types';
+import type { Invoice, Expense, TVASummary, TVARate, InvoiceLineItem } from '../types';
 
 export const TVA_RATES: TVARate[] = ['0%', '5%', '7%', '10%', '14%', '15%', '19%', '20%', '21%'];
 
@@ -103,4 +103,24 @@ export function aggregateTVASummary(
     invoice_count: periodInvoices.length,
     expense_count: periodExpenses.length,
   };
+}
+
+export interface LineItemCalculation {
+  subtotal: number;
+  tva: number;
+  total: number;
+  lineItemsWithTotals: InvoiceLineItem[];
+}
+
+export function computeLineItemTotals(
+  lineItems: InvoiceLineItem[],
+  tvaRate: TVARate | null | undefined
+): LineItemCalculation {
+  const itemsWithTotals = lineItems.map((item) => ({
+    ...item,
+    line_total: Math.round(item.quantity * item.unit_price * 100) / 100,
+  }));
+  const subtotal = Math.round(itemsWithTotals.reduce((sum, item) => sum + item.line_total, 0) * 100) / 100;
+  const { tva, ttc } = computeTVA(subtotal, tvaRate);
+  return { subtotal, tva, total: ttc, lineItemsWithTotals: itemsWithTotals };
 }
