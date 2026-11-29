@@ -90,12 +90,13 @@ const COUNTRIES: CountryOption[] = [
 
 export function CountryCurrencyOnboarding({ onComplete }: { onComplete: () => void }) {
   const { profile, updateProfile } = useAuth();
-  const { setCurrency, setLanguage, language } = usePreferences();
+  const { setCurrency, language } = usePreferences();
   const { toast } = useToast();
   const [country, setCountry] = useState<string>('');
   const [currency, setCurrencyState] = useState<string>('');
   const [tvaRate, setTvaRate] = useState<TVARate>('0%');
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const selectedCountry = COUNTRIES.find((c) => c.code === country);
 
@@ -128,6 +129,7 @@ export function CountryCurrencyOnboarding({ onComplete }: { onComplete: () => vo
 
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault();
+    setSaveError(null);
     if (!country || !currency) return;
     setSaving(true);
     try {
@@ -136,12 +138,15 @@ export function CountryCurrencyOnboarding({ onComplete }: { onComplete: () => vo
         country,
         currency,
       } as UserProfile);
+      // Immediately sync preferences context so the UI reflects the new currency
       setCurrency(currency);
       setCurrencyState(currency);
       toast('Workspace country and currency saved.');
       onComplete();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'Unable to save workspace details.', 'error');
+      const message = err instanceof Error ? err.message : 'Unable to save workspace details.';
+      setSaveError(message);
+      toast(message, 'error');
     } finally {
       setSaving(false);
     }
@@ -149,6 +154,11 @@ export function CountryCurrencyOnboarding({ onComplete }: { onComplete: () => vo
 
   return (
     <Modal title={t('Set up your workspace', 'Configurer votre espace de travail', 'إعداد مساحة العمل الخاصة بك')} subtitle={t('Choose your country and default currency so invoices and taxes are calculated correctly.', 'Choisissez votre pays et votre devise par défaut afin que les factures et les taxes soient calculées correctement.', 'اختر بلدك وعملتك الافتراضية بحيث يتم حساب الفواتير والضرائب بشكل صحيح.')} onClose={onComplete}>
+      {saveError && (
+        <div style={{ marginBottom: 12, padding: 10, background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 6, color: '#c53030', fontSize: 12 }}>
+          {saveError}
+        </div>
+      )}
       <form onSubmit={handleSave}>
         <div className="form-grid">
           <label className="form-field full"><span className="form-label">Country <em>*</em></span><select className="form-select" required value={country} onChange={(e) => {
