@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode, useEffect, useState } from 'react';
-import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { AppShell } from './components/layout/AppShell';
 import { useAuth } from './context/AuthContext';
 import { useBilling } from './context/BillingContext';
@@ -41,7 +41,7 @@ function CoreRoute() {
   const { user, loading, isDemo } = useAuth();
   const { loading: billingLoading, hasCoreAccess, entitlement, trialEnd, trialDaysRemaining } = useBilling();
   const location = useLocation();
-  const [showTrialExpired, setShowTrialExpired] = useState(false);
+  const navigate = useNavigate();
 
   const isTrialExpired = trialEnd !== null && trialDaysRemaining === 0;
 
@@ -52,7 +52,7 @@ function CoreRoute() {
   if (!hasCoreAccess && !isDemo) {
     return (
       <AppShell>
-        <PaywallGate entitlement={entitlement} trialDaysRemaining={trialDaysRemaining} onUpgrade={() => setShowTrialExpired(true)} />
+        <PaywallGate entitlement={entitlement} trialDaysRemaining={trialDaysRemaining} onUpgrade={() => navigate('/app/billing')} />
       </AppShell>
     );
   }
@@ -61,7 +61,7 @@ function CoreRoute() {
   if (isTrialExpired && !isDemo && location.pathname !== '/app/billing') {
     return (
       <AppShell>
-        <TrialExpiredPrompt onDismiss={() => setShowTrialExpired(true)} />
+        <TrialExpiredPrompt onDismiss={() => {}} />
         <Outlet />
       </AppShell>
     );
@@ -69,7 +69,7 @@ function CoreRoute() {
 
   return (
     <AppShell>
-      <TrialNoticeBanner daysRemaining={trialDaysRemaining} entitlement={entitlement} onUpgrade={() => setShowTrialExpired(true)} />
+      <TrialNoticeBanner daysRemaining={trialDaysRemaining} entitlement={entitlement} onUpgrade={() => navigate('/app/billing')} />
       <Outlet />
     </AppShell>
   );

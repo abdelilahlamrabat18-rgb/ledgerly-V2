@@ -136,6 +136,7 @@ export function CountryCurrencyOnboarding({ onComplete }: { onComplete: () => vo
         country,
         currency,
       } as UserProfile);
+      setCurrency(currency);
       setCurrencyState(currency);
       toast('Workspace country and currency saved.');
       onComplete();

@@ -1,6 +1,7 @@
-import { Clock, AlertCircle, ArrowRight, CreditCard } from 'lucide-react';
+import { Clock, AlertCircle, ArrowRight, CreditCard, LogOut } from 'lucide-react';
 import { usePreferences } from '../../context/PreferencesContext';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useNavigate } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
 
 interface TrialNoticeBannerProps {
   daysRemaining: number | null;
@@ -77,6 +78,8 @@ interface PaywallGateProps {
 
 export function PaywallGate({ entitlement, trialDaysRemaining, onUpgrade }: PaywallGateProps) {
   const { language } = usePreferences();
+  const { signOut } = useAuth();
+  const navigate = useNavigate();
   const dir = language === 'ar' ? 'rtl' : 'ltr';
 
   const t = (en: string, fr: string, ar: string): string => {
@@ -94,7 +97,7 @@ export function PaywallGate({ entitlement, trialDaysRemaining, onUpgrade }: Payw
   const subtitle = t(
     'Your free trial has ended. Choose a plan to continue using Ledgerly.',
     'Votre essai gratuit est terminé. Choisissez un plan pour continuer à utiliser Ledgerly.',
-    'انتهت 기간 التجربة المجانية. اختر خطة للمتابعة مع Ledgerly.'
+    'انتهت الفترة التجريبية. اختر خطة للمتابعة مع Ledgerly.'
   );
 
   return (
@@ -130,7 +133,7 @@ export function PaywallGate({ entitlement, trialDaysRemaining, onUpgrade }: Payw
           <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 12, marginBottom: 24 }}>
             <button
               className="button button-primary"
-              onClick={onUpgrade}
+              onClick={() => navigate('/app/billing')}
               style={{ width: '100%', padding: '12px', fontWeight: 800, fontSize: 14 }}
             >
               <CreditCard size={14} style={{ marginRight: 8 }} />
@@ -144,9 +147,10 @@ export function PaywallGate({ entitlement, trialDaysRemaining, onUpgrade }: Payw
           </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
             <button
-              onClick={onUpgrade}
+              onClick={() => void signOut()}
               style={{ background: 'none', border: 'none', color: '#9aa4b2', cursor: 'pointer', fontSize: 12, padding: 0 }}
             >
+              <LogOut size={14} style={{ marginRight: 6 }} />
               {t('Sign out', 'Se déconnecter', 'تسجيل الخروج')}
             </button>
           </div>
