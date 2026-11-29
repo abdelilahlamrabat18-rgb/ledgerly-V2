@@ -1,4 +1,4 @@
-import { BarChart3, Calendar, ChevronDown, ChevronUp, DollarSign, Download, FileText, Receipt, Search, TrendingUp, X, AlertTriangle } from 'lucide-react';
+import { BarChart3, Calendar, ChevronDown, ChevronUp, DollarSign, Download, FileText, Receipt, Search, TrendingUp, X, AlertTriangle, Percent, Calculator, CreditCard } from 'lucide-react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useMemo, useState } from 'react';
 import { MetricCard } from '../../components/shared/MetricCard';
@@ -6,10 +6,10 @@ import { LoadingState } from '../../components/shared/LoadingState';
 import { PageError } from '../../components/shared/PageError';
 import { useEntity } from '../../hooks/useBusinessData';
 import { usePreferences } from '../../context/PreferencesContext';
-import { formatDate, parseISO, subDays, startOfDay, endOfDay, startOfMonth, endOfMonth, today } from '../../lib/utils';
+import { formatDate, parseISO, subDays, startOfDay, endOfDay, startOfMonth, endOfMonth, today, validateAmount } from '../../lib/utils';
 import { buildCashFlow, hasCashFlowData, parseRecordDate } from '../../lib/analytics';
+import { netProfitMargin, profitResult, receivablesAging, breakEvenRevenue } from '../../lib/metrics';
 import { toCSV, downloadCSV } from '../../lib/export';
-import { differenceInDays } from 'date-fns';
 import type { Expense, Invoice } from '../../types';
 
 type DateRange = 'all' | 'month' | '30d' | '90d' | 'custom';
@@ -37,7 +37,7 @@ function filterByDate<T extends { created_at?: string; date?: string }>(items: T
 export function AnalyticsPage() {
   const invoices = useEntity<Invoice>('invoices');
   const expenses = useEntity<Expense>('expenses');
-  const { formatCurrency, formatDate } = usePreferences();
+  const { formatCurrency, formatDate, language } = usePreferences();
   const loading = invoices.loading || expenses.loading;
   const error = invoices.error || expenses.error;
   const [dateRange, setDateRange] = useState<DateRange>('all');
@@ -45,6 +45,15 @@ export function AnalyticsPage() {
   const [customEnd, setCustomEnd] = useState('');
   const [invoiceStatusFilter, setInvoiceStatusFilter] = useState<InvoiceStatusFilter>('all');
   const [showExportMenu, setShowExportMenu] = useState(false);
+  const [breakEvenState, setBreakEvenState] = useState<{ fixedCosts: number; marginPercent: number }>({ fixedCosts: 5000, marginPercent: 50 });
+
+  const t = (en: string, fr: string, ar: string): string => {
+    switch (language) {
+      case 'fr': return fr;
+      case 'ar': return ar;
+      default: return en;
+    }
+  };
 
   const filteredInvoices = useMemo(() => {
     let items = filterByDate(invoices.items, dateRange, customStart, customEnd);
@@ -97,41 +106,11 @@ export function AnalyticsPage() {
   const revenue = filteredInvoices.filter((inv) => inv.status === 'paid').reduce((sum, inv) => sum + Number(inv.amount || 0), 0);
   const expenseTotal = filteredExpenses.reduce((sum, exp) => sum + Number(exp.amount || 0), 0);
 
-  // Receivables Aging for unpaid/sent/overdue invoices
-  const agingBuckets = useMemo(() => {
-    const unpaidInvoices = invoices.items.filter((inv) => ['pending', 'overdue', 'draft'].includes(inv.status));
-    const now = new Date();
-    const buckets = {
-      current: { label: 'Current', amount: 0, count: 0 },
-      '1-15': { label: '1–15 Days Late', amount: 0, count: 0 },
-      '16-30': { label: '16–30 Days Late', amount: 0, count: 0 },
-      '30+': { label: '30+ Days Late', amount: 0, count: 0 },
-    };
-    for (const inv of unpaidInvoices) {
-      const dueDate = parseRecordDate(inv.due_date);
-      if (!dueDate) {
-        buckets.current.amount += Number(inv.amount || 0);
-        buckets.current.count += 1;
-        continue;
-      }
-      const daysLate = differenceInDays(now, dueDate);
-      const amount = Number(inv.amount || 0);
-      if (daysLate <= 0) {
-        buckets.current.amount += amount;
-        buckets.current.count += 1;
-      } else if (daysLate <= 15) {
-        buckets['1-15'].amount += amount;
-        buckets['1-15'].count += 1;
-      } else if (daysLate <= 30) {
-        buckets['16-30'].amount += amount;
-        buckets['16-30'].count += 1;
-      } else {
-        buckets['30+'].amount += amount;
-        buckets['30+'].count += 1;
-      }
-    }
-    return buckets;
-  }, [invoices.items]);
+  const profit = profitResult(revenue, expenseTotal);
+  const breakEven = breakEvenRevenue(breakEvenState.fixedCosts, breakEvenState.marginPercent);
+
+  // Receivables Aging for unpaid/sent/overdue invoices using shared metrics layer
+  const aging = receivablesAging(filteredInvoices);
 
   const expenseCategories = Object.entries(filteredExpenses.reduce<Record<string, number>>((totals, expense) => {
     const category = expense.category?.trim() || 'Other';
@@ -215,35 +194,50 @@ export function AnalyticsPage() {
       <MetricCard label="Revenue · filtered" value={formatCurrency(revenue)} detail={`${filteredInvoices.filter((invoice) => invoice.status === 'paid').length} paid invoices · ${formatDelta(revenueDelta)} vs prior`} icon={DollarSign} tone="green" />
       <MetricCard label="Expenses · filtered" value={formatCurrency(expenseTotal)} detail={`${filteredExpenses.length} recorded expense entries · ${formatDelta(expenseDelta)} vs prior`} icon={Receipt} tone="orange" />
       <MetricCard label="Net recorded" value={formatCurrency(revenue - expenseTotal)} detail="Revenue minus tracked expenses" icon={TrendingUp} tone="purple" />
+      <MetricCard label={t('Net profit', 'Bénéfice net', 'صافي الربح')} value={formatCurrency(profit.netProfit)} detail={profit.netProfit >= 0 ? t('Profit after expenses', 'Bénéfice après dépenses', 'ربح بعد المصروفات') : t('Loss after expenses', 'Perte après dépenses', 'خسارة بعد المصروفات')} icon={Percent} tone={profit.netProfit >= 0 ? 'green' : 'orange'} />
+      <MetricCard label={t('Profit margin %', 'Marge bénéficiaire %', 'هامش الربح %')} value={profit.netProfitMargin.toFixed(1)} detail={`${profit.netProfitMargin.toFixed(1)} ${t('% of revenue kept as profit', '% du revenu conservé comme bénéfice', '% من الإيرادات المحتفظ بها كربح')}`} icon={Percent} tone="blue" />
       <MetricCard label="Expense categories" value={String(expenseCategories.length)} detail="Categories with recorded activity" icon={BarChart3} tone="blue" />
     </div>
+    <section className="card" style={{ marginTop: 18 }}>
+      <div className="card-header"><div><h2 className="card-title">{t('Break-even & margin calculator', 'Calculateur point mort & marge', 'حاسبة نقطة التعادل والهامش')}</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>{t('Find the revenue you need to cover fixed costs at your target margin.', 'Trouvez le revenu nécessaire pour couvrir vos coûts fixes à votre marge cible.', 'ابحث عن الإيرادات التي تحتاجها لتغطية التكاليف الثابتة بهامشك المستهدف.')}</p></div></div>
+      <div style={{ padding: 16, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+        <div className="form-field"><span className="form-label">{t('Monthly fixed costs', 'Coûts fixes mensuels', 'التكاليف الثابتة الشهرية')}</span><input className="form-input" type="number" min="0" step="0.01" value={String(breakEvenState.fixedCosts)} onChange={(e) => setBreakEvenState({ ...breakEvenState, fixedCosts: validateAmount(e.target.value) ?? 0 })} placeholder="0.00" /></div>
+        <div className="form-field"><span className="form-label">{t('Target margin %', 'Marge cible %', 'الهامش المستهدف %')}</span><input className="form-input" type="number" min="0" max="100" step="0.01" value={String(breakEvenState.marginPercent)} onChange={(e) => setBreakEvenState({ ...breakEvenState, marginPercent: validateAmount(e.target.value) ?? 0 })} placeholder="0.00" /></div>
+        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8, background: '#f2fbf7', borderRadius: 8, padding: 14, border: '1px solid #e8f4ee' }}>
+          <div style={{ fontSize: 10, color: '#9aa4b2', textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 4 }}>{t('Break-even revenue', 'Revenu à l\'équilibre', 'إيرادات نقطة التعادل')}</div>
+          <div style={{ fontSize: 20, fontWeight: 800, color: '#1e4d36' }}>{formatCurrency(breakEven.breakEvenRevenue)}</div>
+        </div>
+        <div style={{ fontSize: 11, color: '#718096', marginTop: 8 }}>
+          {t('At a %s%% margin, you need %s in revenue to cover %s in monthly fixed costs.', 'Avec une marge de %s%%, vous avez besoin de %s de revenus pour couvrir %s de coûts fixes mensuels.', 'بهامش %s%%, تحتاج إلى %s من الإيرادات لتغطية %s من التكاليف الثابتة الشهرية.').replace('%s', breakEven.marginPercent.toFixed(0)).replace('%s', formatCurrency(breakEven.breakEvenRevenue)).replace('%s', formatCurrency(breakEven.monthlyFixedCosts))}
+        </div>
+      </div>
+    </section>
     <div className="dashboard-grid">
       <section className="card"><div className="card-header"><div><h2 className="card-title">Revenue & expenses</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>Monthly totals for the selected range</p></div></div>{hasFlow ? <div className="chart-wrap" style={{ height: 300 }}><ResponsiveContainer width="100%" height="100%"><AreaChart data={cashFlow} margin={{ top: 8, right: 15, left: -12, bottom: 0 }}><defs><linearGradient id="analyticsRevenue" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#8d7cf1" stopOpacity={.2} /><stop offset="95%" stopColor="#8d7cf1" stopOpacity={0} /></linearGradient><linearGradient id="analyticsExpense" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#f59b64" stopOpacity={.16} /><stop offset="95%" stopColor="#f59b64" stopOpacity={0} /></linearGradient></defs><CartesianGrid vertical={false} /><XAxis dataKey="month" tickLine={false} axisLine={false} /><YAxis tickLine={false} axisLine={false} tickFormatter={(value) => value >= 1000 ? `${formatCurrency(value / 1000).replace(/[^0-9.]/g, '')}k` : formatCurrency(value)} /><Tooltip formatter={(value) => formatCurrency(Number(value))} contentStyle={{ border: '1px solid #e8ebf1', borderRadius: 8, fontSize: 11 }} /><Area type="monotone" dataKey="income" name="Paid revenue" stroke="#725cea" fill="url(#analyticsRevenue)" strokeWidth={2} /><Area type="monotone" dataKey="expenses" name="Expenses" stroke="#f59b64" fill="url(#analyticsExpense)" strokeWidth={2} /></AreaChart></ResponsiveContainer></div> : <AnalyticsEmptyState />}</section>
       <section className="card"><div className="card-header"><div><h2 className="card-title">Expenses by category</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>Based on your recorded expenses</p></div></div>{expenseCategories.length ? <div className="chart-wrap" style={{ height: 300 }}><ResponsiveContainer width="100%" height="100%"><BarChart data={expenseCategories} layout="vertical" margin={{ top: 6, right: 14, left: 4, bottom: 0 }}><CartesianGrid horizontal={false} /><XAxis type="number" tickLine={false} axisLine={false} tickFormatter={(value) => value >= 1000 ? `${formatCurrency(value / 1000).replace(/[^0-9.]/g, '')}k` : formatCurrency(value)} /><YAxis dataKey="category" type="category" width={80} tickLine={false} axisLine={false} /><Tooltip formatter={(value) => formatCurrency(Number(value))} contentStyle={{ border: '1px solid #e8ebf1', borderRadius: 8, fontSize: 11 }} /><Bar dataKey="total" name="Expenses" fill="#8d7cf1" radius={[0, 5, 5, 0]} /></BarChart></ResponsiveContainer></div> : <AnalyticsEmptyState message="Record expenses to see category totals." />}</section>
     </div>
     <section className="card" style={{ marginTop: 18 }}>
       <div className="card-header"><h2 className="card-title">Receivables Aging</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>Unpaid invoices grouped by days past due</p></div>
-      <div style={{ padding: 20 }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
-          {(['current', '1-15', '16-30', '30+'] as const).map((key) => {
-            const bucket = agingBuckets[key];
-            const isOverdue = key !== 'current';
-            return (
-              <div key={key} style={{ border: '1px solid #e8ebf1', borderRadius: 10, padding: 16, background: isOverdue ? '#fff5f5' : '#f2fbf7' }}>
-                <div style={{ fontSize: 11, fontWeight: 600, color: isOverdue ? '#c53030' : '#1e4d36', marginBottom: 8 }}>{bucket.label}</div>
-                <div style={{ fontSize: 20, fontWeight: 700, color: isOverdue ? '#c53030' : '#2db47a' }}>{formatCurrency(bucket.amount)}</div>
-                <div style={{ fontSize: 11, color: '#718096', marginTop: 4 }}>{bucket.count} invoice{bucket.count !== 1 ? 's' : ''}</div>
-              </div>
-            );
-          })}
-        </div>
-        {(agingBuckets.current.amount === 0 && agingBuckets['1-15'].amount === 0 && agingBuckets['16-30'].amount === 0 && agingBuckets['30+'].amount === 0) && (
-          <div style={{ textAlign: 'center', padding: '24px 16px', color: '#718096' }}>
-            <AlertTriangle size={24} style={{ marginBottom: 8, color: '#9aa4b2' }} />
-            <p>No unpaid invoices. Great job!</p>
+        <div style={{ padding: 20 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
+            {aging.buckets.map((bucket) => {
+              const isOverdue = bucket.key !== 'current';
+              return (
+                <div key={bucket.key} style={{ border: '1px solid #e8ebf1', borderRadius: 10, padding: 16, background: isOverdue ? '#fff5f5' : '#f2fbf7' }}>
+                  <div style={{ fontSize: 11, fontWeight: 600, color: isOverdue ? '#c53030' : '#1e4d36', marginBottom: 8 }}>{bucket.label}</div>
+                  <div style={{ fontSize: 20, fontWeight: 700, color: isOverdue ? '#c53030' : '#2db47a' }}>{formatCurrency(bucket.amount)}</div>
+                  <div style={{ fontSize: 11, color: '#718096', marginTop: 4 }}>{bucket.count} invoice{bucket.count !== 1 ? 's' : ''}</div>
+                </div>
+              );
+            })}
           </div>
-        )}
-      </div>
+          {aging.totalOutstanding === 0 && (
+            <div style={{ textAlign: 'center', padding: '24px 16px', color: '#718096' }}>
+              <AlertTriangle size={24} style={{ marginBottom: 8, color: '#9aa4b2' }} />
+              <p>No unpaid invoices. Great job!</p>
+            </div>
+          )}
+        </div>
     </section>
   </main>;
 }

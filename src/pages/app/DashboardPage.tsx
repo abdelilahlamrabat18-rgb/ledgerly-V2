@@ -1,4 +1,4 @@
-import { ArrowUpRight, BriefcaseBusiness, DollarSign, FileText, Package, Receipt, TrendingUp, Wallet, ChevronUp, ChevronDown, Play } from 'lucide-react';
+import { ArrowUpRight, BriefcaseBusiness, DollarSign, FileText, Package, Receipt, TrendingUp, Wallet, ChevronUp, ChevronDown, Play, Percent } from 'lucide-react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { format } from 'date-fns';
 import { Link } from 'react-router-dom';
@@ -15,12 +15,13 @@ import { useEntity } from '../../hooks/useBusinessData';
 import type { Client, Expense, Invoice, Order } from '../../types';
 import { formatDate, parseISO, subDays, startOfDay, endOfDay, startOfMonth, endOfMonth, today } from '../../lib/utils';
 import { buildCashFlow, hasCashFlowData, parseRecordDate } from '../../lib/analytics';
+import { profitResult } from '../../lib/metrics';
 import { seedSampleData, isSampleDataActive } from '../../lib/sample-data';
 import { useToast } from '../../context/ToastContext';
 
 export function DashboardPage() {
   const { displayName, isDemo } = useAuth();
-  const { formatCurrency } = usePreferences();
+  const { formatCurrency, language } = usePreferences();
   const { toast } = useToast();
   const clients = useEntity<Client>('clients');
   const invoices = useEntity<Invoice>('invoices');
@@ -29,6 +30,14 @@ export function DashboardPage() {
   const [seeding, setSeeding] = useState(false);
   const loading = clients.loading || invoices.loading || expenses.loading || orders.loading;
   const error = clients.error || invoices.error || expenses.error || orders.error;
+
+  const t = (en: string, fr: string, ar: string): string => {
+    switch (language) {
+      case 'fr': return fr;
+      case 'ar': return ar;
+      default: return en;
+    }
+  };
 
   const isEmpty = clients.items.length === 0 && invoices.items.length === 0 && expenses.items.length === 0 && orders.items.length === 0;
 
@@ -88,6 +97,7 @@ export function DashboardPage() {
   const openInvoices = invoices.items.filter((invoice) => ['pending', 'overdue'].includes(invoice.status));
   const outstanding = openInvoices.reduce((sum, invoice) => sum + Number(invoice.amount || 0), 0);
   const netCashflow = revenue - expenseTotal;
+  const profit = profitResult(revenue, expenseTotal);
   const monthlyExpenseAvg = expenseTotal / 12 || 0;
   const runwayMonths = monthlyExpenseAvg > 0 ? Math.max(0, (revenue / monthlyExpenseAvg)).toFixed(1) : '∞';
   const recentInvoices = invoices.items.slice(0, 4);
@@ -128,7 +138,8 @@ export function DashboardPage() {
       <MetricCard label="Total expenses (30d)" value={formatCurrency(expenseTotal)} detail={`${expenses.items.length} tracked ${expenses.items.length === 1 ? 'expense' : 'expenses'}`} icon={Receipt} tone="blue" trailing={<DeltaIndicator delta={expenseDelta} />} />
     </div>
     <div className="stats-grid" style={{ marginTop: 12 }}>
-      <MetricCard label="Net cashflow" value={formatCurrency(netCashflow)} detail="Revenue minus expenses (12 months)" icon={TrendingUp} tone={netCashflow >= 0 ? 'green' : 'orange'} />
+      <MetricCard label={t('Net profit', 'Bénéfice net', 'صافي الربح')} value={formatCurrency(profit.netProfit)} detail={profit.netProfit >= 0 ? t('Profit after expenses', 'Bénéfice après dépenses', 'ربح بعد المصروفات') : t('Loss after expenses', 'Perte après dépenses', 'خسارة بعد المصروفات')} icon={TrendingUp} tone={profit.netProfit >= 0 ? 'green' : 'orange'} />
+      <MetricCard label={t('Profit margin %', 'Marge bénéficiaire %', 'هامش الربح %')} value={profit.netProfitMargin.toFixed(1)} detail={`${profit.netProfitMargin.toFixed(1)} ${t('% of revenue kept as profit', '% du revenu conservé comme bénéfice', '% من الإيرادات المحتفظ بها كربح')}`} icon={Percent} tone="blue" />
       <MetricCard label="Runway" value={runwayMonths === '∞' ? '∞' : `${runwayMonths} months`} detail={monthlyExpenseAvg > 0 ? `At ${formatCurrency(monthlyExpenseAvg)}/month avg expense rate` : 'No expense data'} icon={Wallet} tone="purple" />
     </div>
     <TVASummaryCard invoices={invoices.items} expenses={expenses.items} />
