@@ -1,4 +1,4 @@
-import { BarChart3, Calendar, ChevronDown, ChevronUp, DollarSign, Download, FileText, Receipt, Search, TrendingUp, X, AlertTriangle, Percent, Calculator, CreditCard } from 'lucide-react';
+import { BarChart3, Calendar, ChevronDown, ChevronUp, Clock, DollarSign, Download, FileText, Receipt, Search, TrendingUp, X, AlertTriangle, Percent, Calculator, CreditCard } from 'lucide-react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useMemo, useState } from 'react';
 import { MetricCard } from '../../components/shared/MetricCard';
@@ -6,44 +6,47 @@ import { LoadingState } from '../../components/shared/LoadingState';
 import { PageError } from '../../components/shared/PageError';
 import { useEntity } from '../../hooks/useBusinessData';
 import { usePreferences } from '../../context/PreferencesContext';
-import { formatDate, parseISO, subDays, startOfDay, endOfDay, startOfMonth, endOfMonth, today, validateAmount } from '../../lib/utils';
-import { buildCashFlow, hasCashFlowData, parseRecordDate } from '../../lib/analytics';
-import { netProfitMargin, profitResult, receivablesAging, breakEvenRevenue } from '../../lib/metrics';
-import { toCSV, downloadCSV } from '../../lib/export';
-import type { Expense, Invoice } from '../../types';
+import { formatDate, today, validateAmount } from '../../lib/utils';
+import { buildCashFlow, hasCashFlowData } from '../../lib/analytics';
+import { receivablesAging, breakEvenRevenue } from '../../lib/metrics';
+import { buildAnalyticsReport, analyticsFilename, generateCsvContent, generateJsonContent, generateXlsxBuffer, downloadCsv, downloadXlsx, downloadJson } from '../../lib/analyticsEngine';
+import type { AnalyticsPeriod } from '../../lib/analyticsEngine';
+import type { Client, Expense, Invoice, Order } from '../../types';
 
-type DateRange = 'all' | 'month' | '30d' | '90d' | 'custom';
 type InvoiceStatusFilter = 'all' | 'paid' | 'draft' | 'pending' | 'overdue' | 'cancelled';
 type OrderStatusFilter = 'all' | 'pending' | 'processing' | 'completed' | 'cancelled';
 
-function filterByDate<T extends { created_at?: string; date?: string }>(items: T[], range: DateRange, customStart?: string, customEnd?: string): T[] {
-  if (range === 'all') return items;
-  const now = new Date();
-  let start: Date;
-  let end: Date = endOfDay(now);
-  if (range === 'month') { start = startOfMonth(now); }
-  else if (range === '30d') { start = startOfDay(subDays(now, 30)); }
-  else if (range === '90d') { start = startOfDay(subDays(now, 90)); }
-  else if (range === 'custom' && customStart && customEnd) { start = startOfDay(parseISO(customStart)); end = endOfDay(parseISO(customEnd)); }
-  else { return items; }
-  return items.filter((item) => {
-    const d = item.created_at || item.date;
-    if (!d) return false;
-    const itemDate = new Date(d);
-    return itemDate >= start && itemDate <= end;
-  });
+const PERIODS: AnalyticsPeriod[] = ['this_month', 'last_month', 'last_90_days', 'custom', 'all_time'];
+
+function periodLabel(period: AnalyticsPeriod, language: 'en' | 'fr' | 'ar'): string {
+  const labels: Record<AnalyticsPeriod, { en: string; fr: string; ar: string }> = {
+    this_month: { en: 'This Month', fr: 'Ce mois', ar: 'هذا الشهر' },
+    last_month: { en: 'Last Month', fr: 'Le mois dernier', ar: 'الشهر الماضي' },
+    last_90_days: { en: 'Last 90 Days', fr: '90 derniers jours', ar: 'آخر 90 يومًا' },
+    custom: { en: 'Custom Range', fr: 'Plage personnalisée', ar: 'نطاق مخصص' },
+    all_time: { en: 'All Time', fr: 'Toute la période', ar: 'جميع الأوقات' },
+  };
+  const p = labels[period];
+  switch (language) {
+    case 'fr': return p.fr;
+    case 'ar': return p.ar;
+    default: return p.en;
+  }
 }
 
 export function AnalyticsPage() {
   const invoices = useEntity<Invoice>('invoices');
   const expenses = useEntity<Expense>('expenses');
+  const clients = useEntity<Client>('clients');
+  const orders = useEntity<Order>('orders');
   const { formatCurrency, formatDate, language } = usePreferences();
-  const loading = invoices.loading || expenses.loading;
-  const error = invoices.error || expenses.error;
-  const [dateRange, setDateRange] = useState<DateRange>('all');
+  const loading = invoices.loading || expenses.loading || clients.loading || orders.loading;
+  const error = invoices.error || expenses.error || clients.error || orders.error;
+  const [period, setPeriod] = useState<AnalyticsPeriod>('all_time');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
   const [invoiceStatusFilter, setInvoiceStatusFilter] = useState<InvoiceStatusFilter>('all');
+  const [orderStatusFilter, setOrderStatusFilter] = useState<OrderStatusFilter>('all');
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [breakEvenState, setBreakEvenState] = useState<{ fixedCosts: number; marginPercent: number }>({ fixedCosts: 5000, marginPercent: 50 });
 
@@ -55,149 +58,195 @@ export function AnalyticsPage() {
     }
   };
 
+  const now = new Date();
+  const report = buildAnalyticsReport(
+    invoices.items,
+    expenses.items,
+    orders.items,
+    clients.items,
+    period,
+    period === 'custom' ? customStart : undefined,
+    period === 'custom' ? customEnd : undefined,
+    'USD',
+    language,
+    now,
+  );
+
+  const { summary, tax, breakdowns } = report;
+  const periodInvoices = report.records.invoices;
+  const periodExpenses = report.records.expenses;
+
+  // Status filters apply on top of the period selection
   const filteredInvoices = useMemo(() => {
-    let items = filterByDate(invoices.items, dateRange, customStart, customEnd);
-    if (invoiceStatusFilter !== 'all') items = items.filter((inv) => inv.status === invoiceStatusFilter);
-    return items;
-  }, [invoices.items, dateRange, customStart, customEnd, invoiceStatusFilter]);
+    if (invoiceStatusFilter === 'all') return periodInvoices;
+    return periodInvoices.filter((inv) => inv.status === invoiceStatusFilter);
+  }, [periodInvoices, invoiceStatusFilter]);
 
-  const filteredExpenses = useMemo(() => filterByDate(expenses.items, dateRange, customStart, customEnd), [expenses.items, dateRange, customStart, customEnd]);
+  const filteredExpenses = useMemo(() => {
+    if (orderStatusFilter === 'all') return periodExpenses;
+    return periodExpenses.filter((exp) => exp.category?.toLowerCase() === orderStatusFilter);
+  }, [periodExpenses, orderStatusFilter]);
 
-  // Period-over-period comparison: compute previous window of same length
-  const { currentRevenue, currentExpenseTotal, previousRevenue, previousExpenseTotal } = useMemo(() => {
-    const now = new Date();
-    let currentStart: Date;
-    let currentEnd: Date = endOfDay(now);
-    if (dateRange === 'month') { currentStart = startOfMonth(now); }
-    else if (dateRange === '30d') { currentStart = startOfDay(subDays(now, 30)); }
-    else if (dateRange === '90d') { currentStart = startOfDay(subDays(now, 90)); }
-    else if (dateRange === 'custom' && customStart && customEnd) { currentStart = startOfDay(parseISO(customStart)); currentEnd = endOfDay(parseISO(customEnd)); }
-    else { return { currentRevenue: 0, currentExpenseTotal: 0, previousRevenue: 0, previousExpenseTotal: 0 }; }
-
-    const windowMs = currentEnd.getTime() - currentStart.getTime();
-    const previousEnd = new Date(currentStart.getTime() - 1);
-    const previousStart = new Date(previousEnd.getTime() - windowMs);
-
-    const currentInvoices = invoices.items.filter((inv) => {
-      const d = parseRecordDate(inv.issue_date);
-      return d && d >= currentStart && d <= currentEnd && inv.status === 'paid';
-    });
-    const previousInvoices = invoices.items.filter((inv) => {
-      const d = parseRecordDate(inv.issue_date);
-      return d && d >= previousStart && d <= previousEnd && inv.status === 'paid';
-    });
-    const currentExpenses = expenses.items.filter((exp) => {
-      const d = parseRecordDate(exp.date);
-      return d && d >= currentStart && d <= currentEnd;
-    });
-    const previousExpenses = expenses.items.filter((exp) => {
-      const d = parseRecordDate(exp.date);
-      return d && d >= previousStart && d <= previousEnd;
-    });
-
-    return {
-      currentRevenue: currentInvoices.reduce((sum, inv) => sum + Number(inv.amount || 0), 0),
-      currentExpenseTotal: currentExpenses.reduce((sum, exp) => sum + Number(exp.amount || 0), 0),
-      previousRevenue: previousInvoices.reduce((sum, inv) => sum + Number(inv.amount || 0), 0),
-      previousExpenseTotal: previousExpenses.reduce((sum, exp) => sum + Number(exp.amount || 0), 0),
-    };
-  }, [invoices.items, expenses.items, dateRange, customStart, customEnd]);
-
-  const revenue = filteredInvoices.filter((inv) => inv.status === 'paid').reduce((sum, inv) => sum + Number(inv.amount || 0), 0);
-  const expenseTotal = filteredExpenses.reduce((sum, exp) => sum + Number(exp.amount || 0), 0);
-
-  const profit = profitResult(revenue, expenseTotal);
+  const revenueDelta = summary.revenueDeltaPercent;
+  const expenseDelta = summary.expenseDeltaPercent;
   const breakEven = breakEvenRevenue(breakEvenState.fixedCosts, breakEvenState.marginPercent);
-
-  // Receivables Aging for unpaid/sent/overdue invoices using shared metrics layer
-  const aging = receivablesAging(filteredInvoices);
-
-  const expenseCategories = Object.entries(filteredExpenses.reduce<Record<string, number>>((totals, expense) => {
-    const category = expense.category?.trim() || 'Other';
-    totals[category] = (totals[category] || 0) + (Number(expense.amount) || 0);
-    return totals;
-  }, {})).map(([category, total]) => ({ category, total })).sort((a, b) => b.total - a.total).slice(0, 8);
-
-  // Cash flow chart data (for the chart in the dashboard-grid)
-  const cashFlow = buildCashFlow(filteredInvoices, filteredExpenses, 12);
-  const hasFlow = hasCashFlowData(cashFlow);
-
-  const handleExportInvoices = () => {
-    const headers = [
-      { key: 'invoice_number', label: 'Invoice Number' },
-      { key: 'client', label: 'Client' },
-      { key: 'status', label: 'Status' },
-      { key: 'issue_date', label: 'Issue Date' },
-      { key: 'due_date', label: 'Due Date' },
-      { key: 'amount', label: 'Amount' },
-    ];
-    const rows = filteredInvoices.map((inv) => ({
-      invoice_number: inv.invoice_number,
-      client: inv.client?.company || inv.client?.name || '—',
-      status: inv.status,
-      issue_date: inv.issue_date,
-      due_date: inv.due_date || '',
-      amount: formatCurrency(inv.amount),
-    }));
-    downloadCSV(toCSV(rows, headers), `invoices-${dateRange}-${today()}.csv`);
-    setShowExportMenu(false);
-  };
-  const handleExportExpenses = () => {
-    const headers = [
-      { key: 'description', label: 'Description' },
-      { key: 'category', label: 'Category' },
-      { key: 'date', label: 'Date' },
-      { key: 'amount', label: 'Amount' },
-    ];
-    const rows = filteredExpenses.map((exp) => ({
-      description: exp.description,
-      category: exp.category,
-      date: exp.date,
-      amount: formatCurrency(exp.amount),
-    }));
-    downloadCSV(toCSV(rows, headers), `expenses-${dateRange}-${today()}.csv`);
-    setShowExportMenu(false);
-  };
-
-  const revenueDelta = previousRevenue > 0 ? ((currentRevenue - previousRevenue) / previousRevenue) * 100 : 0;
-  const expenseDelta = previousExpenseTotal > 0 ? ((currentExpenseTotal - previousExpenseTotal) / previousExpenseTotal) * 100 : 0;
 
   const formatDelta = (delta: number) => {
     const sign = delta >= 0 ? '+' : '';
     return `${sign}${delta.toFixed(1)}%`;
   };
 
+  const revenuePaidLabel = t('paid invoices', 'factures payées', 'فواتير مدفوعة');
+  const vsPriorLabel = t('vs prior', 'vs période précédente', 'مقارنة بالسابقة');
+  const expenseEntriesLabel = t('expense entries', 'entrées de dépenses', 'إدخالات مصروفات');
+
+  const revenueDetail = `${summary.paidInvoiceCount} ${revenuePaidLabel} · ${formatDelta(revenueDelta)} ${vsPriorLabel}`;
+  const expenseDetail = `${summary.expenseCount} ${expenseEntriesLabel} · ${formatDelta(expenseDelta)} ${vsPriorLabel}`;
+
+  const handleExportXlsx = () => {
+    const buffer = generateXlsxBuffer(report);
+    downloadXlsx(buffer, analyticsFilename(period, 'xlsx'));
+    setShowExportMenu(false);
+  };
+  const handleExportCsv = () => {
+    const rows = [
+      { metric: 'Period', value: report.metadata.periodLabel },
+      { metric: 'Start date', value: report.metadata.startDate },
+      { metric: 'End date', value: report.metadata.endDate },
+      { metric: 'Revenue (HT)', value: summary.revenueHt },
+      { metric: 'Revenue (TTC)', value: summary.revenueTtc },
+      { metric: 'Total expenses', value: summary.totalExpenses },
+      { metric: 'Net profit', value: summary.netProfit },
+      { metric: 'Net profit margin %', value: summary.netProfitMargin },
+      { metric: 'TVA collected', value: tax.collectedTotal },
+      { metric: 'TVA deductible', value: tax.deductibleTotal },
+      { metric: 'Net tax balance', value: tax.netTaxBalance },
+      { metric: 'Unpaid balance', value: breakdowns.unpaidBalance },
+      { metric: 'Overdue balance', value: breakdowns.overdueBalance },
+    ];
+    const headers = [
+      { key: 'metric', label: 'Metric' },
+      { key: 'value', label: 'Value' },
+    ];
+    downloadCsv(generateCsvContent(rows, headers), analyticsFilename(period, 'csv'));
+    setShowExportMenu(false);
+  };
+  const handleExportJson = () => {
+    downloadJson(generateJsonContent(report), analyticsFilename(period, 'json'));
+    setShowExportMenu(false);
+  };
+
   if (loading) return <main className="page-wrap"><LoadingState label="Loading your analytics…" /></main>;
   return <main className="page-wrap">
-    <div className="page-heading"><div><p className="eyebrow">Performance</p><h1 className="page-title">Analytics</h1><p className="page-subtitle">A view of recorded paid invoices and expenses from your workspace.</p></div>
+    <div className="page-heading"><div><p className="eyebrow">{t('Performance', 'Performance', 'الأداء')}</p><h1 className="page-title">{t('Analytics', 'Analytique', 'التحليلات')}</h1><p className="page-subtitle">{t('A view of recorded paid invoices and expenses from your workspace.', 'Une vue des factures payées et des dépenses enregistrées dans votre espace de travail.', 'عرض للفواتير المدفوعة والنفقات المسجلة في مساحة العمل الخاصة بك.')}</p></div>
       <div className="analytics-toolbar" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         <div style={{ position: 'relative' }}>
-          <button className="button button-secondary" onClick={() => setShowExportMenu(!showExportMenu)}><Download size={14} /> Export</button>
-          {showExportMenu && <div className="export-dropdown" style={{ position: 'absolute', top: '100%', right: 0, marginTop: 6, background: '#fff', border: '1px solid #e8ebf1', borderRadius: 8, boxShadow: '0 8px 24px rgba(20,28,40,0.12)', zIndex: 50, minWidth: 200 }}><button className="dropdown-item" onClick={handleExportInvoices} style={{ width: '100%', textAlign: 'left', padding: '10px 12px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: '#3d4852' }}>Invoices (CSV)</button><button className="dropdown-item" onClick={handleExportExpenses} style={{ width: '100%', textAlign: 'left', padding: '10px 12px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: '#3d4852', borderTop: '1px solid #f0f2f5' }}>Expenses (CSV)</button></div>}
+          <button className="button button-secondary" onClick={() => setShowExportMenu(!showExportMenu)}><Download size={14} /> {t('Export report', 'Exporter le rapport', 'تصدير التقرير')}</button>
+          {showExportMenu && <div className="export-dropdown" style={{ position: 'absolute', top: '100%', right: 0, marginTop: 6, background: '#fff', border: '1px solid #e8ebf1', borderRadius: 8, boxShadow: '0 8px 24px rgba(20,28,40,0.12)', zIndex: 50, minWidth: 200 }}><button className="dropdown-item" onClick={handleExportXlsx} style={{ width: '100%', textAlign: 'left', padding: '10px 12px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: '#3d4852' }}><FileText size={12} style={{ marginRight: 6 }} />Excel (.xlsx)</button><button className="dropdown-item" onClick={handleExportCsv} style={{ width: '100%', textAlign: 'left', padding: '10px 12px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: '#3d4852', borderTop: '1px solid #f0f2f5' }}><FileText size={12} style={{ marginRight: 6 }} />CSV (.csv)</button><button className="dropdown-item" onClick={handleExportJson} style={{ width: '100%', textAlign: 'left', padding: '10px 12px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: '#3d4852', borderTop: '1px solid #f0f2f5' }}><FileText size={12} style={{ marginRight: 6 }} />JSON (.json)</button></div>}
         </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {(['all', 'month', '30d', '90d', 'custom'] as DateRange[]).map((r) => <button key={r} className={`button ${dateRange === r ? 'button-primary' : 'button-secondary'}`} onClick={() => { setDateRange(r); if (r !== 'custom') { setCustomStart(''); setCustomEnd(''); } }}>{r === 'all' ? 'All Time' : r === 'month' ? 'This Month' : r === '30d' ? 'Last 30 Days' : r === '90d' ? 'Last 90 Days' : 'Custom'}</button>)}
-          {dateRange === 'custom' && <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><input type="date" className="form-input" style={{ width: 160 }} value={customStart} onChange={(e) => setCustomStart(e.target.value)} placeholder="Start date" /><input type="date" className="form-input" style={{ width: 160 }} value={customEnd} onChange={(e) => setCustomEnd(e.target.value)} placeholder="End date" /></div>}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          {PERIODS.map((p) => <button key={p} className={`button ${period === p ? 'button-primary' : 'button-secondary'}`} onClick={() => { setPeriod(p); if (p !== 'custom') { setCustomStart(''); setCustomEnd(''); } }}>{periodLabel(p, language)}</button>)}
+          {period === 'custom' && <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><input type="date" className="form-input" style={{ width: 150 }} value={customStart} onChange={(e) => setCustomStart(e.target.value)} placeholder={t('Start date', 'Date de début', 'تاريخ البدء')} /><input type="date" className="form-input" style={{ width: 150 }} value={customEnd} onChange={(e) => setCustomEnd(e.target.value)} placeholder={t('End date', 'Date de fin', 'تاريخ الانتهاء')} /></div>}
         </div>
-        <select className="filter-select" value={invoiceStatusFilter} onChange={(e) => setInvoiceStatusFilter(e.target.value as InvoiceStatusFilter)} style={{ minWidth: 160 }}>
-          <option value="all">All statuses</option>
-          <option value="paid">Paid</option>
-          <option value="draft">Draft</option>
-          <option value="pending">Pending</option>
-          <option value="overdue">Overdue</option>
-          <option value="cancelled">Cancelled</option>
-        </select>
+        <select className="filter-select" value={invoiceStatusFilter} onChange={(e) => setInvoiceStatusFilter(e.target.value as InvoiceStatusFilter)} style={{ minWidth: 160 }}><option value="all">{t('All statuses', 'Tous les statuts', 'جميع الحالات')}</option><option value="paid">{t('Paid', 'Payé', 'مدفوع')}</option><option value="draft">{t('Draft', 'Brouillon', 'مسودة')}</option><option value="pending">{t('Pending', 'En attente', 'قيد الانتظار')}</option><option value="overdue">{t('Overdue', 'En retard', 'متأخرة')}</option><option value="cancelled">{t('Cancelled', 'Annulé', 'ملغاة')}</option></select>
       </div>
     </div>
-    {error && <PageError message={error} onRetry={() => { void invoices.refresh(); void expenses.refresh(); }} />}
+    {error && <PageError message={error} onRetry={() => { void invoices.refresh(); void expenses.refresh(); void clients.refresh(); void orders.refresh(); }} />}
     <div className="stats-grid">
-      <MetricCard label="Revenue · filtered" value={formatCurrency(revenue)} detail={`${filteredInvoices.filter((invoice) => invoice.status === 'paid').length} paid invoices · ${formatDelta(revenueDelta)} vs prior`} icon={DollarSign} tone="green" />
-      <MetricCard label="Expenses · filtered" value={formatCurrency(expenseTotal)} detail={`${filteredExpenses.length} recorded expense entries · ${formatDelta(expenseDelta)} vs prior`} icon={Receipt} tone="orange" />
-      <MetricCard label="Net recorded" value={formatCurrency(revenue - expenseTotal)} detail="Revenue minus tracked expenses" icon={TrendingUp} tone="purple" />
-      <MetricCard label={t('Net profit', 'Bénéfice net', 'صافي الربح')} value={formatCurrency(profit.netProfit)} detail={profit.netProfit >= 0 ? t('Profit after expenses', 'Bénéfice après dépenses', 'ربح بعد المصروفات') : t('Loss after expenses', 'Perte après dépenses', 'خسارة بعد المصروفات')} icon={Percent} tone={profit.netProfit >= 0 ? 'green' : 'orange'} />
-      <MetricCard label={t('Profit margin %', 'Marge bénéficiaire %', 'هامش الربح %')} value={profit.netProfitMargin.toFixed(1)} detail={`${profit.netProfitMargin.toFixed(1)} ${t('% of revenue kept as profit', '% du revenu conservé comme bénéfice', '% من الإيرادات المحتفظ بها كربح')}`} icon={Percent} tone="blue" />
-      <MetricCard label="Expense categories" value={String(expenseCategories.length)} detail="Categories with recorded activity" icon={BarChart3} tone="blue" />
+      <MetricCard label={t('Revenue (HT)', 'Revenu (HT)', 'الإيرادات (ص.أ)')} value={formatCurrency(summary.revenueHt)} detail={revenueDetail} icon={DollarSign} tone="green" />
+      <MetricCard label={t('Revenue (TTC)', 'Revenu (TTC)', 'الإيرادات (ش.ض)')} value={formatCurrency(summary.revenueTtc)} detail={t('Includes collected tax', 'Inclut la TVA', 'يشمل الضريبة المحصلة')} icon={CreditCard} tone="green" />
+      <MetricCard label={t('Total expenses', 'Dépenses totales', 'مجموع المصروفات')} value={formatCurrency(summary.totalExpenses)} detail={expenseDetail} icon={Receipt} tone="orange" />
+      <MetricCard label={t('Net profit', 'Bénéfice net', 'صافي الربح')} value={formatCurrency(summary.netProfit)} detail={summary.netProfit >= 0 ? t('Profit after expenses', 'Bénéfice après dépenses', 'ربح بعد المصروفات') : t('Loss after expenses', 'Perte après dépenses', 'خسارة بعد المصروفات')} icon={Percent} tone={summary.netProfit >= 0 ? 'green' : 'orange'} />
+      <MetricCard label={t('Profit margin %', 'Marge bénéficiaire %', 'هامش الربح %')} value={summary.netProfitMargin.toFixed(1)} detail={`${summary.netProfitMargin.toFixed(1)} ${t('% of revenue kept as profit', '% du revenu conservé comme bénéfice', '% من الإيرادات المحتفظ بها كربح')}`} icon={Percent} tone="blue" />
+      <MetricCard label={t('TVA collected', 'TVA collectée', 'الضريبة المحصلة')} value={formatCurrency(tax.collectedTotal)} detail={t('Tax on paid revenue', 'Taxe sur le revenu payé', 'ضريبة على الإيرادات المدفوعة')} icon={FileText} tone="blue" />
+      <MetricCard label={t('TVA deductible', 'TVA déductible', 'الضريبة القابلة للخصم')} value={formatCurrency(tax.deductibleTotal)} detail={t('Tax on expenses', 'Taxe sur les dépenses', 'ضريبة على المصروفات')} icon={FileText} tone="orange" />
+      <MetricCard label={t('Net tax balance', 'Solde TVA net', 'صافي رصيد الضريبة')} value={formatCurrency(tax.netTaxBalance)} detail={tax.netTaxBalance >= 0 ? t('Collected exceeds deductible', 'La collecte dépasse la déduction', 'التحصيل يتجاوز الخصم') : t('Deductible exceeds collected', 'La déduction dépasse la collecte', 'الخصم يتجاوز التحصيل')} icon={Clock} tone={tax.netTaxBalance >= 0 ? 'green' : 'orange'} />
     </div>
+    <section className="card" style={{ marginTop: 18 }}>
+      <div className="card-header"><div><h2 className="card-title">{t('Top clients by revenue', 'Meilleurs clients par revenus', 'أفضل العملاء حسب الإيرادات')}</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>{t('Clients ranked by paid invoice revenue in the selected period.', 'Clients classés par revenu de factures payées sur la période sélectionnée.', 'العملاء مصنفون حسب إيرادات الفواتير المدفوعة خلال الفترة المختارة.')}</p></div></div>
+      <div style={{ padding: 16 }}>
+        {breakdowns.topClients.length ? (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+              <thead>
+                <tr style={{ borderBottom: '2px solid #1a202c' }}>
+                  <th style={{ textAlign: 'left', padding: '8px 0', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em' }}>{t('Client', 'Client', 'العميل')}</th>
+                  <th style={{ textAlign: 'right', padding: '8px 0', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em' }}>{t('Revenue', 'Revenus', 'الإيرادات')}</th>
+                  <th style={{ textAlign: 'right', padding: '8px 0', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em' }}>{t('Invoices', 'Factures', 'الفواتير')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {breakdowns.topClients.map((c) => (
+                  <tr key={c.clientId ?? c.name} style={{ borderBottom: '1px solid #e8ebf1' }}>
+                    <td style={{ padding: '8px 0', verticalAlign: 'top' }}>{c.name}</td>
+                    <td style={{ textAlign: 'right', padding: '8px 0', verticalAlign: 'top' }}>{formatCurrency(c.revenue)}</td>
+                    <td style={{ textAlign: 'right', padding: '8px 0', verticalAlign: 'top' }}>{c.invoiceCount}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div style={{ textAlign: 'center', padding: '24px 16px', color: '#718096' }}>{t('No paid invoices in this period.', 'Aucune facture payée sur cette période.', 'لا توجد فواتير مدفوعة خلال هذه الفترة.')}</div>
+        )}
+      </div>
+    </section>
+    <section className="card" style={{ marginTop: 18 }}>
+      <div className="card-header"><div><h2 className="card-title">{t('Top expense categories', 'Catégories de dépenses principales', 'أفضل فئات المصروفات')}</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>{t('Expenses grouped by category in the selected period.', 'Dépenses regroupées par catégorie sur la période sélectionnée.', 'المصروفات مجمعة حسب الفئة خلال الفترة المختارة.')}</p></div></div>
+      <div style={{ padding: 16 }}>
+        {breakdowns.topExpenseCategories.length ? (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+              <thead>
+                <tr style={{ borderBottom: '2px solid #1a202c' }}>
+                  <th style={{ textAlign: 'left', padding: '8px 0', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em' }}>{t('Category', 'Catégorie', 'الفئة')}</th>
+                  <th style={{ textAlign: 'right', padding: '8px 0', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em' }}>{t('Total', 'Total', 'المجموع')}</th>
+                  <th style={{ textAlign: 'right', padding: '8px 0', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em' }}>{t('Entries', 'Entrées', 'الإدخالات')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {breakdowns.topExpenseCategories.map((cat) => (
+                  <tr key={cat.category} style={{ borderBottom: '1px solid #e8ebf1' }}>
+                    <td style={{ padding: '8px 0', verticalAlign: 'top' }}>{cat.category}</td>
+                    <td style={{ textAlign: 'right', padding: '8px 0', verticalAlign: 'top' }}>{formatCurrency(cat.total)}</td>
+                    <td style={{ textAlign: 'right', padding: '8px 0', verticalAlign: 'top' }}>{cat.count}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div style={{ textAlign: 'center', padding: '24px 16px', color: '#718096' }}>{t('No expenses in this period.', 'Aucune dépense sur cette période.', 'لا توجد مصروفات خلال هذه الفترة.')}</div>
+        )}
+      </div>
+    </section>
+    <div className="dashboard-grid">
+      <section className="card"><div className="card-header"><div><h2 className="card-title">{t('Revenue & expenses', 'Revenus & dépenses', 'الإيرادات والمصروفات')}</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>{t('Monthly totals for the selected range', 'Totaux mensuels pour la plage sélectionnée', 'الإجمالي الشهري للنطاق المحدد')}</p></div></div>{hasCashFlowData(buildCashFlow(periodInvoices, periodExpenses, 12)) ? <div className="chart-wrap" style={{ height: 300 }}><ResponsiveContainer width="100%" height="100%"><AreaChart data={buildCashFlow(periodInvoices, periodExpenses, 12)} margin={{ top: 8, right: 15, left: -12, bottom: 0 }}><defs><linearGradient id="analyticsRevenue" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#8d7cf1" stopOpacity={.2} /><stop offset="95%" stopColor="#8d7cf1" stopOpacity={0} /></linearGradient><linearGradient id="analyticsExpense" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#f59b64" stopOpacity={.16} /><stop offset="95%" stopColor="#f59b64" stopOpacity={0} /></linearGradient></defs><CartesianGrid vertical={false} /><XAxis dataKey="month" tickLine={false} axisLine={false} /><YAxis tickLine={false} axisLine={false} tickFormatter={(value) => value >= 1000 ? `${formatCurrency(value / 1000).replace(/[^0-9.]/g, '')}k` : formatCurrency(value)} /><Tooltip formatter={(value) => formatCurrency(Number(value))} contentStyle={{ border: '1px solid #e8ebf1', borderRadius: 8, fontSize: 11 }} /><Area type="monotone" dataKey="income" name={t('Paid revenue', 'Revenus payés', 'الإيرادات المدفوعة')} stroke="#725cea" fill="url(#analyticsRevenue)" strokeWidth={2} /><Area type="monotone" dataKey="expenses" name={t('Expenses', 'Dépenses', 'المصروفات')} stroke="#f59b64" fill="url(#analyticsExpense)" strokeWidth={2} /></AreaChart></ResponsiveContainer></div> : <AnalyticsEmptyState message={t('Record a paid invoice or expense to build your analytics.', 'Enregistrez une facture payée ou une dépense pour générer vos analyses.', 'سجل فاتورة مدفوعة أو مصروف لبناء تحليلاتك.')} />}</section>
+      <section className="card"><div className="card-header"><div><h2 className="card-title">{t('Expenses by category', 'Dépenses par catégorie', 'المصروفات حسب الفئة')}</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>{t('Based on your recorded expenses', 'Basé sur vos dépenses enregistrées', 'استنادًا إلى مصروفاتك المسجلة')}</p></div></div>{breakdowns.topExpenseCategories.length ? <div className="chart-wrap" style={{ height: 300 }}><ResponsiveContainer width="100%" height="100%"><BarChart data={breakdowns.topExpenseCategories} layout="vertical" margin={{ top: 6, right: 14, left: 4, bottom: 0 }}><CartesianGrid horizontal={false} /><XAxis type="number" tickLine={false} axisLine={false} tickFormatter={(value) => value >= 1000 ? `${formatCurrency(value / 1000).replace(/[^0-9.]/g, '')}k` : formatCurrency(value)} /><YAxis dataKey="category" type="category" width={80} tickLine={false} axisLine={false} /><Tooltip formatter={(value) => formatCurrency(Number(value))} contentStyle={{ border: '1px solid #e8ebf1', borderRadius: 8, fontSize: 11 }} /><Bar dataKey="total" name={t('Expenses', 'Dépenses', 'المصروفات')} fill="#8d7cf1" radius={[0, 5, 5, 0]} /></BarChart></ResponsiveContainer></div> : <AnalyticsEmptyState message={t('Record expenses to see category totals.', 'Enregistrez des dépenses pour voir les totaux par catégorie.', 'سجل المصروفات لعرض الإجماليات حسب الفئة.')} />}</section>
+    </div>
+    <section className="card" style={{ marginTop: 18 }}>
+      <div className="card-header"><h2 className="card-title">{t('Receivables Aging', 'Vieille des créances', 'تقدم الذمم المدينة')}</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>{t('Unpaid invoices grouped by days past due', 'Factures impayées groupées par jours de retard', 'الفواتير غير المدفوعة مجمعة حسب أيام التأخير')}</p></div>
+      <div style={{ padding: 20 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
+          {receivablesAging(periodInvoices, now).buckets.map((bucket) => {
+            const isOverdue = bucket.key !== 'current';
+            return (
+              <div key={bucket.key} style={{ border: '1px solid #e8ebf1', borderRadius: 10, padding: 16, background: isOverdue ? '#fff5f5' : '#f2fbf7' }}>
+                <div style={{ fontSize: 11, fontWeight: 600, color: isOverdue ? '#c53030' : '#1e4d36', marginBottom: 8 }}>{t(bucket.label === 'Current' ? 'Current' : bucket.label === '1–30 days' ? '1–30 days' : bucket.label === '31–60 days' ? '31–60 days' : '60+ days', bucket.label === 'Current' ? 'Courant' : bucket.label === '1–30 days' ? '1–30 jours' : bucket.label === '31–60 days' ? '31–60 jours' : '60+ jours', bucket.label === 'Current' ? 'الحالي' : bucket.label === '1–30 days' ? '1–30 يومًا' : bucket.label === '31–60 days' ? '31–60 يومًا' : '60+ أيام')}</div>
+                <div style={{ fontSize: 20, fontWeight: 700, color: isOverdue ? '#c53030' : '#2db47a' }}>{formatCurrency(bucket.amount)}</div>
+                <div style={{ fontSize: 11, color: '#718096', marginTop: 4 }}>{bucket.count} invoice{bucket.count !== 1 ? 's' : ''}</div>
+              </div>
+            );
+          })}
+        </div>
+        {breakdowns.unpaidBalance === 0 && (
+          <div style={{ textAlign: 'center', padding: '24px 16px', color: '#718096' }}>
+            <AlertTriangle size={24} style={{ marginBottom: 8, color: '#9aa4b2' }} />
+            <p>{t('No unpaid invoices. Great job!', 'Aucune facture impayée. Bravo !', 'لا توجد فواتير غير مدفوعة. عمل ممتاز!')}</p>
+          </div>
+        )}
+      </div>
+    </section>
     <section className="card" style={{ marginTop: 18 }}>
       <div className="card-header"><div><h2 className="card-title">{t('Break-even & margin calculator', 'Calculateur point mort & marge', 'حاسبة نقطة التعادل والهامش')}</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>{t('Find the revenue you need to cover fixed costs at your target margin.', 'Trouvez le revenu nécessaire pour couvrir vos coûts fixes à votre marge cible.', 'ابحث عن الإيرادات التي تحتاجها لتغطية التكاليف الثابتة بهامشك المستهدف.')}</p></div></div>
       <div style={{ padding: 16, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
@@ -211,33 +260,6 @@ export function AnalyticsPage() {
           {t('At a %s%% margin, you need %s in revenue to cover %s in monthly fixed costs.', 'Avec une marge de %s%%, vous avez besoin de %s de revenus pour couvrir %s de coûts fixes mensuels.', 'بهامش %s%%, تحتاج إلى %s من الإيرادات لتغطية %s من التكاليف الثابتة الشهرية.').replace('%s', breakEven.marginPercent.toFixed(0)).replace('%s', formatCurrency(breakEven.breakEvenRevenue)).replace('%s', formatCurrency(breakEven.monthlyFixedCosts))}
         </div>
       </div>
-    </section>
-    <div className="dashboard-grid">
-      <section className="card"><div className="card-header"><div><h2 className="card-title">Revenue & expenses</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>Monthly totals for the selected range</p></div></div>{hasFlow ? <div className="chart-wrap" style={{ height: 300 }}><ResponsiveContainer width="100%" height="100%"><AreaChart data={cashFlow} margin={{ top: 8, right: 15, left: -12, bottom: 0 }}><defs><linearGradient id="analyticsRevenue" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#8d7cf1" stopOpacity={.2} /><stop offset="95%" stopColor="#8d7cf1" stopOpacity={0} /></linearGradient><linearGradient id="analyticsExpense" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#f59b64" stopOpacity={.16} /><stop offset="95%" stopColor="#f59b64" stopOpacity={0} /></linearGradient></defs><CartesianGrid vertical={false} /><XAxis dataKey="month" tickLine={false} axisLine={false} /><YAxis tickLine={false} axisLine={false} tickFormatter={(value) => value >= 1000 ? `${formatCurrency(value / 1000).replace(/[^0-9.]/g, '')}k` : formatCurrency(value)} /><Tooltip formatter={(value) => formatCurrency(Number(value))} contentStyle={{ border: '1px solid #e8ebf1', borderRadius: 8, fontSize: 11 }} /><Area type="monotone" dataKey="income" name="Paid revenue" stroke="#725cea" fill="url(#analyticsRevenue)" strokeWidth={2} /><Area type="monotone" dataKey="expenses" name="Expenses" stroke="#f59b64" fill="url(#analyticsExpense)" strokeWidth={2} /></AreaChart></ResponsiveContainer></div> : <AnalyticsEmptyState />}</section>
-      <section className="card"><div className="card-header"><div><h2 className="card-title">Expenses by category</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>Based on your recorded expenses</p></div></div>{expenseCategories.length ? <div className="chart-wrap" style={{ height: 300 }}><ResponsiveContainer width="100%" height="100%"><BarChart data={expenseCategories} layout="vertical" margin={{ top: 6, right: 14, left: 4, bottom: 0 }}><CartesianGrid horizontal={false} /><XAxis type="number" tickLine={false} axisLine={false} tickFormatter={(value) => value >= 1000 ? `${formatCurrency(value / 1000).replace(/[^0-9.]/g, '')}k` : formatCurrency(value)} /><YAxis dataKey="category" type="category" width={80} tickLine={false} axisLine={false} /><Tooltip formatter={(value) => formatCurrency(Number(value))} contentStyle={{ border: '1px solid #e8ebf1', borderRadius: 8, fontSize: 11 }} /><Bar dataKey="total" name="Expenses" fill="#8d7cf1" radius={[0, 5, 5, 0]} /></BarChart></ResponsiveContainer></div> : <AnalyticsEmptyState message="Record expenses to see category totals." />}</section>
-    </div>
-    <section className="card" style={{ marginTop: 18 }}>
-      <div className="card-header"><h2 className="card-title">Receivables Aging</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>Unpaid invoices grouped by days past due</p></div>
-        <div style={{ padding: 20 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
-            {aging.buckets.map((bucket) => {
-              const isOverdue = bucket.key !== 'current';
-              return (
-                <div key={bucket.key} style={{ border: '1px solid #e8ebf1', borderRadius: 10, padding: 16, background: isOverdue ? '#fff5f5' : '#f2fbf7' }}>
-                  <div style={{ fontSize: 11, fontWeight: 600, color: isOverdue ? '#c53030' : '#1e4d36', marginBottom: 8 }}>{bucket.label}</div>
-                  <div style={{ fontSize: 20, fontWeight: 700, color: isOverdue ? '#c53030' : '#2db47a' }}>{formatCurrency(bucket.amount)}</div>
-                  <div style={{ fontSize: 11, color: '#718096', marginTop: 4 }}>{bucket.count} invoice{bucket.count !== 1 ? 's' : ''}</div>
-                </div>
-              );
-            })}
-          </div>
-          {aging.totalOutstanding === 0 && (
-            <div style={{ textAlign: 'center', padding: '24px 16px', color: '#718096' }}>
-              <AlertTriangle size={24} style={{ marginBottom: 8, color: '#9aa4b2' }} />
-              <p>No unpaid invoices. Great job!</p>
-            </div>
-          )}
-        </div>
     </section>
   </main>;
 }
