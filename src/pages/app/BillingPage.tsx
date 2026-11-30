@@ -1,32 +1,30 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useBilling } from '../../context/BillingContext';
 import { useAuth } from '../../context/AuthContext';
 import { getPlan, PLAN_CONFIGS } from '../../config/plans';
+import {
+  ensurePaddleInitialized,
+  isPaddleInitialized,
+  openPaddleCheckout,
+} from '../../lib/paddle';
 
 export function BillingPage() {
   const { isDemo } = useAuth();
   const { user } = useAuth();
   const { state, loading, error, startTrial, hasCoreAccess, providerConfigured, refresh } = useBilling();
+  const [paddleReady, setPaddleReady] = useState<boolean>(isPaddleInitialized());
+
   const trial = state?.trial ?? null;
   const planId = (trial?.plan ?? 'starter') as 'starter' | 'pro';
   const plan = getPlan(planId);
 
-  const openPaddleCheckout = (priceId: string) => {
-    if (typeof window === 'undefined' || !(window as unknown as { Paddle?: unknown }).Paddle) {
-      console.error('Paddle client is not loaded. Payment provider is not configured.');
-      return;
-    }
-    const paddle = (window as unknown as { Paddle: { Checkout: { open: (options: unknown) => void } } }).Paddle;
-    try {
-      paddle.Checkout.open({
-        items: [{ priceId, quantity: 1 }],
-        ...(user?.email ? { customer: { email: user.email } } : {}),
-        ...(user?.id ? { customData: { userId: user.id } } : {}),
-      });
-    } catch (err) {
-      console.error('Failed to open Paddle checkout:', err);
-    }
+  const openPaddleUpgrade = async () => {
+    await openPaddleCheckout({
+      items: [{ priceId: PLAN_CONFIGS.pro.priceIdMonthly, quantity: 1 }],
+      ...(user?.email ? { customer: { email: user.email } } : {}),
+      ...(user?.id ? { customData: { userId: user.id } } : {}),
+    });
   };
 
   if (loading) {
@@ -37,6 +35,10 @@ export function BillingPage() {
       </main>
     );
   }
+
+  useEffect(() => {
+    void ensurePaddleInitialized().then((ready) => setPaddleReady(ready));
+  }, []);
 
   return (
     <main className="page-wrap">
@@ -122,12 +124,12 @@ export function BillingPage() {
           ) : (
             <>
               <button
-                onClick={() => void openPaddleCheckout(plan.id === 'pro' ? plan.priceIdMonthly : PLAN_CONFIGS.pro.priceIdMonthly)}
+                onClick={() => void openPaddleUpgrade()}
                 className="button button-primary"
                 style={{ fontSize: 11, padding: '10px 16px' }}
-                disabled={isDemo || !providerConfigured}
+                disabled={isDemo || !paddleReady}
               >
-                Upgrade to Pro
+                {paddleReady ? 'Upgrade to Pro' : 'Initializing payment…'}
               </button>
               <Link to="/pricing" className="button button-ghost" style={{ fontSize: 10, padding: '10px 14px' }}>
                 See plans
