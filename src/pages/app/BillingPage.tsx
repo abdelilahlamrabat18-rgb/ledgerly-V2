@@ -6,7 +6,7 @@ import { getPlan } from '../../config/plans';
 
 export function BillingPage() {
   const { isDemo } = useAuth();
-  const { state, entitlement, loading, error, startTrial, hasCoreAccess, providerConfigured, refresh } = useBilling();
+  const { state, loading, error, startTrial, hasCoreAccess, providerConfigured, refresh } = useBilling();
   const trial = state?.trial ?? null;
   const planId = (trial?.plan ?? 'starter') as 'starter' | 'pro';
   const plan = getPlan(planId);
@@ -54,8 +54,8 @@ export function BillingPage() {
         <div className="card-header"><div><h2 className="card-title">Current plan</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>What your workspace has access to right now.</p></div></div>
         <div style={{ padding: '3px 20px 12px' }}>
           <div className="settings-row">
-            <div className="settings-row-copy"><strong>Plan</strong><span>{trial?.plan || 'Business'}</span></div>
-            <span style={{ color: '#2db47a', fontSize: 10, fontWeight: 800 }}>{trial?.entitlement || entitlement}</span>
+            <div className="settings-row-copy"><strong>Plan</strong><span>{trial?.plan || plan.name}</span></div>
+            <span style={{ color: '#2db47a', fontSize: 10, fontWeight: 800 }}>{trial ? trial.entitlement : `Paddle · ${plan.name}`}</span>
           </div>
           <div className="settings-row">
             <div className="settings-row-copy"><strong>Price</strong><span>${plan.monthlyPrice.toFixed(2)} USD / month or ${plan.annualPrice.toFixed(2)} USD / year</span></div>
@@ -108,7 +108,7 @@ export function BillingPage() {
         <div className="card-header"><div><h2 className="card-title">Start your 14-day trial</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>No card required. Cancel anytime.</p></div></div>
         <div style={{ padding: '3px 20px 12px' }}>
           <p style={{ margin: 0, color: '#667385', fontSize: 12, lineHeight: 1.6 }}>
-            Ledgerly costs <strong>$24 USD per month</strong> or <strong>$240 USD per year</strong> after the trial. Your trial starts once, on the server, and runs for 14 days.
+            Ledgerly costs <strong>${plan.monthlyPrice.toFixed(2)}/month</strong> or <strong>${plan.annualPrice.toFixed(2)}/year</strong> after the trial. Your trial starts once, on the server, and runs for 14 days.
           </p>
           <div style={{ marginTop: 14 }}>
             <button
