@@ -1,5 +1,8 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
-import { getPaddleClientToken } from './paddle';
+import {
+  getPaddleClientToken,
+  resetPaddleState,
+} from './paddle';
 
 describe('getPaddleClientToken', () => {
   it('returns undefined when no token is provided', () => {
@@ -23,28 +26,46 @@ describe('getPaddleClientToken', () => {
 });
 
 describe('Paddle initialization readiness', () => {
+  const testEnv = { VITE_PADDLE_CLIENT_TOKEN: 'pri_test_123' };
+
   beforeEach(() => {
     vi.resetModules();
     vi.restoreAllMocks();
+    resetPaddleState();
+    (globalThis as any).window = undefined;
+    (globalThis as any).document = {
+      querySelector: () => null,
+      head: { appendChild: () => {} },
+      createElement: () => ({
+        async: true,
+        onload: null,
+        onerror: null,
+        addEventListener: () => {},
+        src: '',
+      }),
+    };
   });
 
   afterEach(() => {
+    resetPaddleState();
     delete (globalThis as any).window;
     delete (globalThis as any).document;
+    vi.unstubAllEnvs();
   });
 
-  const testEnv = { VITE_PADDLE_CLIENT_TOKEN: 'pri_test_123' };
-
   it('ensurePaddleInitialized returns false when no client token', async () => {
-    const { ensurePaddleInitialized } = await import('./paddle');
+    const { ensurePaddleInitialized, isPaddleInitialized, getPaddleInitError } = await import('./paddle');
     const ready = await ensurePaddleInitialized({});
     expect(ready).toBe(false);
+    expect(isPaddleInitialized()).toBe(false);
+    expect(getPaddleInitError()).toContain('missing');
   });
 
   it('ensurePaddleInitialized returns false in node (no window)', async () => {
-    const { ensurePaddleInitialized } = await import('./paddle');
+    const { ensurePaddleInitialized, isPaddleInitialized } = await import('./paddle');
     const ready = await ensurePaddleInitialized(testEnv);
     expect(ready).toBe(false);
+    expect(isPaddleInitialized()).toBe(false);
   });
 
   it('isPaddleInitialized is false before initialization', async () => {
@@ -53,7 +74,7 @@ describe('Paddle initialization readiness', () => {
   });
 
   it('initializes Paddle with the token once window.Paddle is available', async () => {
-    const { ensurePaddleInitialized, isPaddleInitialized } = await import('./paddle');
+    const { ensurePaddleInitialized, isPaddleInitialized, isPaddleInitializing } = await import('./paddle');
 
     const initMock = vi.fn();
     const openMock = vi.fn();
@@ -69,6 +90,32 @@ describe('Paddle initialization readiness', () => {
     expect(ready).toBe(true);
     expect(initMock).toHaveBeenCalledWith({ token: 'pri_test_123' });
     expect(isPaddleInitialized()).toBe(true);
+    expect(isPaddleInitializing()).toBe(false);
+  });
+
+  it('ensurePaddleInitialized times out instead of hanging indefinitely', async () => {
+    const { ensurePaddleInitialized, getPaddleInitError, isPaddleInitialized } = await import('./paddle');
+
+    (globalThis as any).window = {
+      Paddle: undefined,
+    };
+
+    const ready = await ensurePaddleInitialized(testEnv, 100);
+    expect(ready).toBe(false);
+    expect(isPaddleInitialized()).toBe(false);
+    expect(getPaddleInitError()).toContain('timed out');
+  });
+
+  it('ensurePaddleInitialized fails when Paddle.Initialize is missing', async () => {
+    const { ensurePaddleInitialized, getPaddleInitError } = await import('./paddle');
+
+    (globalThis as any).window = {
+      Paddle: {},
+    };
+
+    const ready = await ensurePaddleInitialized(testEnv);
+    expect(ready).toBe(false);
+    expect(getPaddleInitError()).not.toBeNull();
   });
 
   it('openPaddleCheckout returns false when Paddle is not ready', async () => {

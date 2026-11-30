@@ -5,7 +5,9 @@ import { useAuth } from '../../context/AuthContext';
 import { getPlan, PLAN_CONFIGS } from '../../config/plans';
 import {
   ensurePaddleInitialized,
+  getPaddleInitError,
   isPaddleInitialized,
+  isPaddleInitializing,
   openPaddleCheckout,
 } from '../../lib/paddle';
 
@@ -14,6 +16,8 @@ export function BillingPage() {
   const { user } = useAuth();
   const { state, loading, error, startTrial, hasCoreAccess, providerConfigured, refresh } = useBilling();
   const [paddleReady, setPaddleReady] = useState<boolean>(isPaddleInitialized());
+  const [paddleInitializing, setPaddleInitializing] = useState<boolean>(isPaddleInitializing());
+  const [paddleError, setPaddleError] = useState<string | null>(getPaddleInitError());
 
   const trial = state?.trial ?? null;
   const planId = (trial?.plan ?? 'starter') as 'starter' | 'pro';
@@ -37,7 +41,13 @@ export function BillingPage() {
   }
 
   useEffect(() => {
-    void ensurePaddleInitialized().then((ready) => setPaddleReady(ready));
+    void ensurePaddleInitialized().then((ready) => {
+      setPaddleReady(ready);
+      setPaddleInitializing(false);
+      setPaddleError(ready ? null : getPaddleInitError());
+    });
+    setPaddleInitializing(isPaddleInitializing());
+    setPaddleError(getPaddleInitError());
   }, []);
 
   return (
@@ -118,22 +128,37 @@ export function BillingPage() {
             <span style={{ color: '#667385', fontSize: 10 }}>{plan.prioritySupport ? 'Priority response' : 'support@ledgerly.app'}</span>
           </div>
         </div>
-        <div style={{ marginTop: 14, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ marginTop: 14, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           {plan.id === 'pro' ? (
             <span style={{ color: '#F2652F', fontSize: 10, fontWeight: 800 }}>You are on Pro</span>
           ) : (
             <>
-              <button
-                onClick={() => void openPaddleUpgrade()}
-                className="button button-primary"
-                style={{ fontSize: 11, padding: '10px 16px' }}
-                disabled={isDemo || !paddleReady}
-              >
-                {paddleReady ? 'Upgrade to Pro' : 'Initializing payment…'}
-              </button>
-              <Link to="/pricing" className="button button-ghost" style={{ fontSize: 10, padding: '10px 14px' }}>
-                See plans
-              </Link>
+              {paddleInitializing ? (
+                <span style={{ color: '#667385', fontSize: 10 }}>Initializing payment…</span>
+              ) : paddleError ? (
+                <>
+                  <span style={{ color: '#e0554a', fontSize: 10 }}>
+                    Checkout unavailable right now.{' '}
+                    <Link to="/pricing" style={{ color: '#F2652F', textDecoration: 'underline', fontWeight: 700 }}>
+                      See plans → Upgrade to Pro
+                    </Link>
+                  </span>
+                </>
+              ) : (
+                <>
+                  <button
+                    onClick={() => void openPaddleUpgrade()}
+                    className="button button-primary"
+                    style={{ fontSize: 11, padding: '10px 16px' }}
+                    disabled={isDemo || !paddleReady}
+                  >
+                    Upgrade to Pro
+                  </button>
+                  <Link to="/pricing" className="button button-ghost" style={{ fontSize: 10, padding: '10px 14px' }}>
+                    See plans
+                  </Link>
+                </>
+              )}
             </>
           )}
           <a href="/refund-policy" className="button button-ghost" style={{ fontSize: 10, padding: '10px 14px' }}>
