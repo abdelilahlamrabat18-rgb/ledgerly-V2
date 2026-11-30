@@ -5,7 +5,7 @@ import { useBilling } from '../../context/BillingContext';
 import { useToast } from '../../context/ToastContext';
 import { usePreferences } from '../../context/PreferencesContext';
 import { initials } from '../../lib/utils';
-import { BrandLogo } from '../../components/BrandLogo';
+import { LedgerlyLockup } from '../../components/LedgerlyLockup';
 
 const navItems = [
   { to: '/app', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -50,8 +50,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   return <aside className={`app-sidebar ${open ? 'open' : ''}`}>
     <button className="icon-button mobile-menu" onClick={onClose} aria-label="Close navigation"><X size={20} /></button>
     <div className="brand flex items-center gap-2.5">
-      <BrandLogo size={20} aria-hidden="true" />
-      <span className="whitespace-nowrap">Ledgerly</span>
+      <LedgerlyLockup size={20} variant="dark" />
     </div>
     {!isDemo && !isPaid && trialEnd !== null && (
       <div className="trial-banner" style={{

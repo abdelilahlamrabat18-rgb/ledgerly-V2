@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { usePreferences } from '../../context/PreferencesContext';
 import type { SupportedLanguage } from '../../context/PreferencesContext';
 import { initials } from '../../lib/utils';
+import { LedgerlyLockup } from '../../components/LedgerlyLockup';
 
 const titles: Record<string, string> = { '/app': 'Dashboard', '/app/transactions': 'Transactions', '/app/analytics': 'Analytics', '/app/clients': 'Clients', '/app/invoices': 'Invoices', '/app/expenses': 'Expenses', '/app/orders': 'Orders', '/app/google-sheets': 'Data Import', '/app/settings': 'Settings' };
 
@@ -65,6 +66,7 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
     <header className="topbar">
       <div className="topbar-left">
         <button className="mobile-menu" onClick={onMenu} aria-label="Open navigation"><Menu size={20} /></button>
+        <LedgerlyLockup size={20} variant="light" />
         <span className="eyebrow" style={{ margin: 0 }}>{titles[location.pathname] || 'Workspace'}</span>
         <div className="search-box"><Search size={15} /><input aria-label="Search workspace" placeholder="Search anything..." /></div>
       </div>

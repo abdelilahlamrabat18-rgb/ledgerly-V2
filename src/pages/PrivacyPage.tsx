@@ -1,13 +1,13 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { BrandLogo } from '../components/BrandLogo';
+import { LedgerlyLockup } from '../components/LedgerlyLockup';
 
 export function PrivacyPage() {
   return (
     <div className="min-h-screen bg-slate-900 text-slate-100 py-12 px-4 sm:px-6 lg:px-8">
       <div className="max-w-4xl mx-auto space-y-8">
         <div className="flex items-center gap-2.5 mb-4">
-          <BrandLogo size={24} />
+          <LedgerlyLockup size={24} variant="dark" />
           <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
             Ledgerly Privacy Policy
           </h1>
@@ -111,7 +111,7 @@ export function PrivacyPage() {
         
         <div className="border-t border-slate-800 pt-6">
           <Link to="/" className="text-slate-400 hover:text-white text-sm flex items-center gap-1">
-            <BrandLogo size={14} />
+            <LedgerlyLockup size={14} variant="dark" />
             <span>Back to Ledgerly</span>
           </Link>
         </div>
