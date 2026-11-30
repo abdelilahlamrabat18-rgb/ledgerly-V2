@@ -17,6 +17,10 @@
     {
       "source": "/refund-policy",
       "destination": "/index.html"
+    },
+    {
+      "source": "/pricing",
+      "destination": "/index.html"
     }
   ]
 }
