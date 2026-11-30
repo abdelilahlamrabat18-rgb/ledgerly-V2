@@ -19,8 +19,8 @@ export interface PlanConfig {
   monthlyPrice: number; // USD
   annualPrice: number; // USD
   monthlySavings: number; // USD saved per year vs monthly billing
-  priceIdMonthly: string; // Paddle placeholder price id
-  priceIdAnnual: string; // Paddle placeholder price id
+  priceIdMonthly: string; // Live Paddle price ID (monthly)
+  priceIdAnnual: string; // Live Paddle price ID (annual)
   // Limits & capabilities
   maxWorkspaces: number;
   maxMonthlyImportedRows: number; // configurable import cap
@@ -37,8 +37,8 @@ export const PLAN_CONFIGS: Record<PlanId, PlanConfig> = {
     monthlyPrice: 15,
     annualPrice: 150,
     monthlySavings: 30, // $180/yr monthly vs $150/yr annual
-    priceIdMonthly: 'price_starter_monthly',
-    priceIdAnnual: 'price_starter_annual',
+    priceIdMonthly: 'pri_01m8q359ydggakhy2frwctjz4b',
+    priceIdAnnual: 'pri_01m8q379eaenwgwvwz1bcchgrn',
     maxWorkspaces: 1,
     maxMonthlyImportedRows: 1500,
     allowedExportFormats: ['csv', 'json'],
@@ -52,8 +52,8 @@ export const PLAN_CONFIGS: Record<PlanId, PlanConfig> = {
     monthlyPrice: 29,
     annualPrice: 249,
     monthlySavings: 99, // $348/yr monthly vs $249/yr annual
-    priceIdMonthly: 'price_pro_monthly',
-    priceIdAnnual: 'price_pro_annual',
+    priceIdMonthly: 'pri_01m8q36fhavmktt2hxmbh7e76g',
+    priceIdAnnual: 'pri_01m8q37x7b3hsskp5echzn1s9p',
     maxWorkspaces: 10,
     maxMonthlyImportedRows: 50000,
     allowedExportFormats: ['xlsx', 'csv', 'json'],

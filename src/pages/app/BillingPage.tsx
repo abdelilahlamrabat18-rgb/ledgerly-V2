@@ -2,14 +2,32 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { useBilling } from '../../context/BillingContext';
 import { useAuth } from '../../context/AuthContext';
-import { getPlan } from '../../config/plans';
+import { getPlan, PLAN_CONFIGS } from '../../config/plans';
 
 export function BillingPage() {
   const { isDemo } = useAuth();
+  const { user } = useAuth();
   const { state, loading, error, startTrial, hasCoreAccess, providerConfigured, refresh } = useBilling();
   const trial = state?.trial ?? null;
   const planId = (trial?.plan ?? 'starter') as 'starter' | 'pro';
   const plan = getPlan(planId);
+
+  const openPaddleCheckout = (priceId: string) => {
+    if (typeof window === 'undefined' || !(window as unknown as { Paddle?: unknown }).Paddle) {
+      console.error('Paddle client is not loaded. Payment provider is not configured.');
+      return;
+    }
+    const paddle = (window as unknown as { Paddle: { Checkout: { open: (options: unknown) => void } } }).Paddle;
+    try {
+      paddle.Checkout.open({
+        items: [{ priceId, quantity: 1 }],
+        ...(user?.email ? { customer: { email: user.email } } : {}),
+        ...(user?.id ? { customData: { userId: user.id } } : {}),
+      });
+    } catch (err) {
+      console.error('Failed to open Paddle checkout:', err);
+    }
+  };
 
   if (loading) {
     return (
@@ -99,8 +117,26 @@ export function BillingPage() {
           </div>
         </div>
         <div style={{ marginTop: 14, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <Link to="/pricing" className="button button-primary" style={{ fontSize: 11, padding: '10px 16px' }}>See plans → Upgrade to Pro</Link>
-          <a href="/refund-policy" className="button button-ghost" style={{ fontSize: 10, padding: '10px 14px' }}>Refund policy</a>
+          {plan.id === 'pro' ? (
+            <span style={{ color: '#F2652F', fontSize: 10, fontWeight: 800 }}>You are on Pro</span>
+          ) : (
+            <>
+              <button
+                onClick={() => void openPaddleCheckout(plan.id === 'pro' ? plan.priceIdMonthly : PLAN_CONFIGS.pro.priceIdMonthly)}
+                className="button button-primary"
+                style={{ fontSize: 11, padding: '10px 16px' }}
+                disabled={isDemo || !providerConfigured}
+              >
+                Upgrade to Pro
+              </button>
+              <Link to="/pricing" className="button button-ghost" style={{ fontSize: 10, padding: '10px 14px' }}>
+                See plans
+              </Link>
+            </>
+          )}
+          <a href="/refund-policy" className="button button-ghost" style={{ fontSize: 10, padding: '10px 14px' }}>
+            Refund policy
+          </a>
         </div>
       </section>
 

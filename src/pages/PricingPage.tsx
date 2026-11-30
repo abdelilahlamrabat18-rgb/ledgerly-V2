@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { LedgerlyLockup } from '../components/LedgerlyLockup';
 import { PLAN_CONFIGS, planFeatures } from '../config/plans';
+import { useAuth } from '../context/AuthContext';
 
 type PlanId = keyof typeof PLAN_CONFIGS;
 
@@ -9,10 +10,27 @@ const PLAN_ORDER: PlanId[] = ['starter', 'pro'];
 
 export function PricingPage() {
   const [annual, setAnnual] = useState(false);
+  const { user } = useAuth();
 
   const handleCheckout = (priceId: string) => {
-    // TODO: Replace with Paddle.Checkout.open({ items: [{ priceId, quantity: 1 }] })
-    console.log('Open Paddle checkout for priceId:', priceId);
+    if (typeof window === 'undefined' || !(window as unknown as { Paddle?: unknown }).Paddle) {
+      console.error('Paddle client is not loaded. Payment provider is not configured.');
+      return;
+    }
+    const paddle = (window as unknown as { Paddle: { Checkout: { open: (options: unknown) => void } } }).Paddle;
+    const customerEmail = user?.email ?? undefined;
+    const customData = {
+      userId: user?.id ?? undefined,
+    };
+    try {
+      paddle.Checkout.open({
+        items: [{ priceId, quantity: 1 }],
+        ...(customerEmail ? { customer: { email: customerEmail } } : {}),
+        ...(customData.userId ? { customData } : {}),
+      });
+    } catch (err) {
+      console.error('Failed to open Paddle checkout:', err);
+    }
   };
 
   return (

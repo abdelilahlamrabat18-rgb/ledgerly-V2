@@ -51,6 +51,37 @@ describe('plan config defaults', () => {
   });
 });
 
+describe('live Paddle price IDs', () => {
+  it('starter maps to live monthly and annual price IDs', () => {
+    expect(getPlan('starter').priceIdMonthly).toBe('pri_01m8q359ydggakhy2frwctjz4b');
+    expect(getPlan('starter').priceIdAnnual).toBe('pri_01m8q379eaenwgwvwz1bcchgrn');
+  });
+
+  it('pro maps to live monthly and annual price IDs', () => {
+    expect(getPlan('pro').priceIdMonthly).toBe('pri_01m8q36fhavmktt2hxmbh7e76g');
+    expect(getPlan('pro').priceIdAnnual).toBe('pri_01m8q37x7b3hsskp5echzn1s9p');
+  });
+
+  it('price IDs are non-empty and distinct between plans/billing cycles', () => {
+    const ids = [
+      getPlan('starter').priceIdMonthly,
+      getPlan('starter').priceIdAnnual,
+      getPlan('pro').priceIdMonthly,
+      getPlan('pro').priceIdAnnual,
+    ];
+    ids.forEach((id) => {
+      expect(typeof id).toBe('string');
+      expect(id.length).toBeGreaterThan(0);
+    });
+    expect(new Set(ids).size).toBe(4);
+  });
+
+  it('defaults unknown plans to starter price IDs', () => {
+    expect(getPlan(undefined).priceIdMonthly).toBe('pri_01m8q359ydggakhy2frwctjz4b');
+    expect(getPlan(undefined).priceIdAnnual).toBe('pri_01m8q379eaenwgwvwz1bcchgrn');
+  });
+});
+
 describe('import row limits', () => {
   it('starter allows imports within the 1,500 row monthly cap', () => {
     const check = canImportRows(0, 1500, 'starter');
