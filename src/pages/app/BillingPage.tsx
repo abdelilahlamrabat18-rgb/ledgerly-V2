@@ -1,11 +1,15 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { useBilling } from '../../context/BillingContext';
 import { useAuth } from '../../context/AuthContext';
+import { getPlan } from '../../config/plans';
 
 export function BillingPage() {
   const { isDemo } = useAuth();
   const { state, entitlement, loading, error, startTrial, hasCoreAccess, providerConfigured, refresh } = useBilling();
   const trial = state?.trial ?? null;
+  const planId = (trial?.plan ?? 'starter') as 'starter' | 'pro';
+  const plan = getPlan(planId);
 
   if (loading) {
     return (
@@ -54,8 +58,8 @@ export function BillingPage() {
             <span style={{ color: '#2db47a', fontSize: 10, fontWeight: 800 }}>{trial?.entitlement || entitlement}</span>
           </div>
           <div className="settings-row">
-            <div className="settings-row-copy"><strong>Price</strong><span>{trial ? `${(trial.planPriceCents / 100).toFixed(2)} ${trial.currency}` : '$24.00 USD'} / month or $240.00 USD / year</span></div>
-            <span style={{ color: '#667385', fontSize: 10 }}>After trial</span>
+            <div className="settings-row-copy"><strong>Price</strong><span>${plan.monthlyPrice.toFixed(2)} USD / month or ${plan.annualPrice.toFixed(2)} USD / year</span></div>
+            <span style={{ color: '#667385', fontSize: 10 }}>After trial · save ${plan.monthlySavings}/yr with annual</span>
           </div>
           {trial?.trialEnd && (
             <div className="settings-row">
@@ -63,6 +67,40 @@ export function BillingPage() {
               <span style={{ color: hasCoreAccess ? '#2db47a' : '#e0554a', fontSize: 10, fontWeight: 800 }}>{hasCoreAccess ? 'Access active' : 'Access locked'}</span>
             </div>
           )}
+        </div>
+      </section>
+
+      <section className="card" style={{ padding: 20, marginBottom: 18 }}>
+        <div className="card-header"><div><h2 className="card-title">Your plan &amp; limits</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>What your Starter or Pro plan includes right now.</p></div></div>
+        <div style={{ padding: '3px 20px 12px', display: 'grid', gap: 10 }}>
+          <div className="settings-row">
+            <div className="settings-row-copy"><strong>Plan</strong><span>{plan.name}</span></div>
+            <span style={{ color: plan.id === 'pro' ? '#F2652F' : '#1A1714', fontSize: 10, fontWeight: 800 }}>{plan.name}</span>
+          </div>
+          <div className="settings-row">
+            <div className="settings-row-copy"><strong>Workspaces</strong><span>Up to {plan.maxWorkspaces} workspace{plan.maxWorkspaces === 1 ? '' : 's'}</span></div>
+            <span style={{ color: '#F2652F', fontSize: 10, fontWeight: 800 }}>{plan.maxWorkspaces === 1 ? 'Single workspace' : 'Multi-workspace'}</span>
+          </div>
+          <div className="settings-row">
+            <div className="settings-row-copy"><strong>Monthly imported rows</strong><span>{plan.maxMonthlyImportedRows.toLocaleString()} rows/month</span></div>
+            <span style={{ color: '#667385', fontSize: 10 }}>Allowance resets at the start of each month.</span>
+          </div>
+          <div className="settings-row">
+            <div className="settings-row-copy"><strong>Export formats</strong><span>{plan.allowedExportFormats.map((f) => f.toUpperCase()).join(', ').replace(/, ([^,]*)$/, ' & $1')}</span></div>
+            <span style={{ color: '#667385', fontSize: 10 }}>{plan.allowedExportFormats.includes('xlsx') ? 'Full multi-format export' : 'CSV &amp; JSON export'}</span>
+          </div>
+          <div className="settings-row">
+            <div className="settings-row-copy"><strong>Analytics</strong><span>{plan.advancedAnalytics ? 'Deeper breakdowns &amp; comparisons' : 'Core summary metrics'}</span></div>
+            <span style={{ color: '#667385', fontSize: 10 }}>{plan.advancedAnalytics ? 'Advanced analytics unlocked' : 'Core metrics only'}</span>
+          </div>
+          <div className="settings-row">
+            <div className="settings-row-copy"><strong>Support</strong><span>{plan.prioritySupport ? 'Priority email support' : 'Standard email support'}</span></div>
+            <span style={{ color: '#667385', fontSize: 10 }}>{plan.prioritySupport ? 'Priority response' : 'support@ledgerly.app'}</span>
+          </div>
+        </div>
+        <div style={{ marginTop: 14, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <Link to="/pricing" className="button button-primary" style={{ fontSize: 11, padding: '10px 16px' }}>See plans → Upgrade to Pro</Link>
+          <a href="/refund-policy" className="button button-ghost" style={{ fontSize: 10, padding: '10px 14px' }}>Refund policy</a>
         </div>
       </section>
 

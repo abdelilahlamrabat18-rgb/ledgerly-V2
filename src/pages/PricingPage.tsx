@@ -1,57 +1,11 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { LedgerlyLockup } from '../components/LedgerlyLockup';
+import { PLAN_CONFIGS, planFeatures } from '../config/plans';
 
-interface Plan {
-  id: string;
-  name: string;
-  description: string;
-  monthlyPrice: number;
-  annualPrice: number;
-  monthlySavings: number; // total saved per year vs monthly
-  priceIdMonthly: string;
-  priceIdAnnual: string;
-  features: string[];
-  popular?: boolean;
-}
+type PlanId = keyof typeof PLAN_CONFIGS;
 
-const PLANS: Plan[] = [
-  {
-    id: 'starter',
-    name: 'Starter',
-    description: 'For founders getting their ledgers in order.',
-    monthlyPrice: 15,
-    annualPrice: 150,
-    monthlySavings: 30, // $180/yr monthly vs $150/yr annual
-    priceIdMonthly: 'price_starter_monthly',
-    priceIdAnnual: 'price_starter_annual',
-    features: [
-      '1 ledger workspace',
-      'Automated totals & summaries',
-      'CSV & PDF exports',
-      'Single currency (USD)',
-      'Email support',
-    ],
-  },
-  {
-    id: 'pro',
-    name: 'Pro',
-    description: 'For growing teams managing multiple ledgers.',
-    monthlyPrice: 29,
-    annualPrice: 249,
-    monthlySavings: 99, // $348/yr monthly vs $249/yr annual
-    priceIdMonthly: 'price_pro_monthly',
-    priceIdAnnual: 'price_pro_annual',
-    features: [
-      'Up to 5 ledger workspaces',
-      'Automated totals & summaries',
-      'CSV & PDF exports',
-      'Multi-currency support',
-      'Priority email support',
-    ],
-    popular: true,
-  },
-];
+const PLAN_ORDER: PlanId[] = ['starter', 'pro'];
 
 export function PricingPage() {
   const [annual, setAnnual] = useState(false);
@@ -101,22 +55,23 @@ export function PricingPage() {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-          {PLANS.map((plan) => {
+          {PLAN_ORDER.map((planId) => {
+            const plan = PLAN_CONFIGS[planId];
             const price = annual ? plan.annualPrice : plan.monthlyPrice;
             const priceId = annual ? plan.priceIdAnnual : plan.priceIdMonthly;
             const periodLabel = annual ? '/yr' : '/mo';
-            const annualTotal = annual ? plan.annualPrice : plan.monthlyPrice * 12;
             const savings = annual ? plan.monthlySavings : 0;
+            const popular = planId === 'pro';
             return (
               <article
                 key={plan.id}
                 className={`relative rounded-2xl border p-8 ${
-                  plan.popular
+                  popular
                     ? 'border-[#F2652F] bg-white shadow-xl'
                     : 'border-[#e8ebf1] bg-white'
                 }`}
               >
-                {plan.popular && (
+                {popular && (
                   <span className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-[#F2652F] text-white text-xs font-bold">
                     Most popular
                   </span>
@@ -141,7 +96,7 @@ export function PricingPage() {
                     )}
                   </div>
                   <ul className="space-y-3 text-sm text-[#4B5563]">
-                    {plan.features.map((feature) => (
+                    {planFeatures(plan.id).map((feature) => (
                       <li key={feature} className="flex items-start gap-2">
                         <span className="flex-shrink-0 mt-0.5">✓</span>
                         <span>{feature}</span>
@@ -152,7 +107,7 @@ export function PricingPage() {
                 <button
                   onClick={() => handleCheckout(priceId)}
                   className={`w-full py-3 rounded-lg font-bold text-sm transition-all ${
-                    plan.popular
+                    popular
                       ? 'bg-[#F2652F] text-white shadow-sm hover:bg-[#e55a23]'
                       : 'bg-white text-[#1A1714] border border-[#e8ebf1] hover:bg-[#f9fafb]'
                   }`}
