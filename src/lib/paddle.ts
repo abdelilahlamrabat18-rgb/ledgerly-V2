@@ -11,7 +11,7 @@
  * indefinitely if script loading or Paddle.Initialize stalls.
  */
 
-const PADDLE_CDN_URL = 'https://cdn.paddle.com/paddle/paddle.js';
+const PADDLE_CDN_URL = 'https://cdn.paddle.com/paddle/v2/paddle.js';
 const DEFAULT_INIT_TIMEOUT_MS = 8000;
 
 interface PaddleWindow extends Window {

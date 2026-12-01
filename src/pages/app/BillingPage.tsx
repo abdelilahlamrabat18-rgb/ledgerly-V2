@@ -138,7 +138,7 @@ export function BillingPage() {
               ) : paddleError ? (
                 <>
                   <span style={{ color: '#e0554a', fontSize: 10 }}>
-                    Checkout unavailable right now.{' '}
+                    Checkout unavailable ({paddleError}).{' '}
                     <Link to="/pricing" style={{ color: '#F2652F', textDecoration: 'underline', fontWeight: 700 }}>
                       See plans → Upgrade to Pro
                     </Link>
