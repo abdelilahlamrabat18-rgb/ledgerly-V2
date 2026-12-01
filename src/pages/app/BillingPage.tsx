@@ -14,7 +14,7 @@ import {
 export function BillingPage() {
   const { isDemo } = useAuth();
   const { user } = useAuth();
-  const { state, loading, error, startTrial, hasCoreAccess, providerConfigured, refresh } = useBilling();
+  const { state, loading, error, hasCoreAccess, refresh } = useBilling();
   const [paddleReady, setPaddleReady] = useState<boolean>(isPaddleInitialized());
   const [paddleInitializing, setPaddleInitializing] = useState<boolean>(isPaddleInitializing());
   const [paddleError, setPaddleError] = useState<string | null>(getPaddleInitError());
@@ -26,6 +26,14 @@ export function BillingPage() {
   const openPaddleUpgrade = async () => {
     await openPaddleCheckout({
       items: [{ priceId: PLAN_CONFIGS.pro.priceIdMonthly, quantity: 1 }],
+      ...(user?.email ? { customer: { email: user.email } } : {}),
+      ...(user?.id ? { customData: { userId: user.id } } : {}),
+    });
+  };
+
+  const openPaddleTrial = async () => {
+    await openPaddleCheckout({
+      items: [{ priceId: PLAN_CONFIGS.starter.priceIdMonthly, quantity: 1 }],
       ...(user?.email ? { customer: { email: user.email } } : {}),
       ...(user?.id ? { customData: { userId: user.id } } : {}),
     });
@@ -176,15 +184,18 @@ export function BillingPage() {
           <div style={{ marginTop: 14 }}>
             <button
               className="button button-primary"
-              disabled={isDemo || !hasCoreAccess || (trial?.entitlement === 'trialing')}
-              onClick={() => void startTrial()}
+              style={{ fontSize: 11, padding: '10px 16px' }}
+              disabled={isDemo || !paddleReady || (trial?.entitlement === 'trialing')}
+              onClick={() => void openPaddleTrial()}
             >
               {trial?.entitlement === 'trialing' ? 'Trial active' : 'Start free trial'}
             </button>
             <span style={{ marginLeft: 10, color: '#9aa4b2', fontSize: 10 }}>
-              {providerConfigured
-                ? 'Payment API key detected. Checkout will be available after the trial ends.'
-                : 'Payment provider not yet configured. Checkout will be available once setup is complete.'}
+              {paddleInitializing
+                ? 'Initializing payment provider…'
+                : paddleReady
+                  ? 'Paddle checkout ready.'
+                  : 'Payment provider not yet configured.'}
             </span>
           </div>
         </div>

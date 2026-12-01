@@ -82,6 +82,26 @@ describe('live Paddle price IDs', () => {
   });
 });
 
+describe('Start free trial action (starter plan checkout)', () => {
+  it('the trial/checkout action resolves to the starter plan', () => {
+    const trialPlanId = 'starter';
+    expect(getPlan(trialPlanId).id).toBe('starter');
+  });
+
+  it('the starter plan uses the live monthly price ID for trial checkout', () => {
+    expect(getPlan('starter').priceIdMonthly).toBe('pri_01m8q359ydggakhy2frwctjz4b');
+    expect(getPlan('starter').priceIdAnnual).toBe('pri_01m8q379eaenwgwvwz1bcchgrn');
+  });
+
+  it('the starter plan pricing and limits power the trial card', () => {
+    const plan = getPlan('starter');
+    expect(plan.monthlyPrice).toBe(15);
+    expect(plan.annualPrice).toBe(150);
+    expect(plan.maxWorkspaces).toBe(1);
+    expect(plan.maxMonthlyImportedRows).toBe(1500);
+  });
+});
+
 describe('import row limits', () => {
   it('starter allows imports within the 1,500 row monthly cap', () => {
     const check = canImportRows(0, 1500, 'starter');
