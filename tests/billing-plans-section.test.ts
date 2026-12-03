@@ -59,4 +59,28 @@ describe('Billing tab "See plans" section', () => {
     expect(billing).toMatch(/See plans/);
     expect(billing).toMatch(/to="\/pricing"/);
   });
+
+  it('renders a "Start your 14-day trial" section', () => {
+    expect(billing).toMatch(/Start your 14-day trial/);
+    expect(billing).toMatch(/No card required/);
+  });
+
+  it('opens Starter monthly Paddle checkout for the free trial (not the server start-trial path)', () => {
+    expect(billing).toMatch(/openPaddleTrial/);
+    expect(billing).toMatch(/PLAN_CONFIGS\.starter\.priceIdMonthly/);
+    expect(billing).not.toMatch(/start-trial/);
+    expect(billing).not.toMatch(/startTrial/);
+    expect(billing).not.toMatch(/starts once, on the server/);
+  });
+
+  it('passes customer email and customData.userId conditionally on trial checkout', () => {
+    expect(billing).toMatch(/customer: \{ email: user\.email \}/);
+    expect(billing).toMatch(/customData: \{ userId: user\.id \}/);
+  });
+
+  it('describes the trial as 14 days on Starter monthly pricing through Paddle', () => {
+    expect(billing).toMatch(/free 14-day trial/);
+    expect(billing).toMatch(/Starter monthly plan/);
+    expect(billing).toMatch(/\$\{plan\.monthlyPrice\.toFixed\(2\)\}\/month/);
+  });
 });

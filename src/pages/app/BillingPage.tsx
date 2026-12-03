@@ -179,7 +179,7 @@ export function BillingPage() {
         <div className="card-header"><div><h2 className="card-title">Start your 14-day trial</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>No card required. Cancel anytime.</p></div></div>
         <div style={{ padding: '3px 20px 12px' }}>
           <p style={{ margin: 0, color: '#667385', fontSize: 12, lineHeight: 1.6 }}>
-            Ledgerly costs <strong>${plan.monthlyPrice.toFixed(2)}/month</strong> or <strong>${plan.annualPrice.toFixed(2)}/year</strong> after the trial. Your trial starts once, on the server, and runs for 14 days.
+            Start a free 14-day trial on the Starter monthly plan (${plan.monthlyPrice.toFixed(2)}/month) through Paddle checkout. Cancel anytime.
           </p>
           <div style={{ marginTop: 14 }}>
             <button
