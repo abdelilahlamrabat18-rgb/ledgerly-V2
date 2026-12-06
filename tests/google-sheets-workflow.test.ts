@@ -18,15 +18,15 @@ describe("GoogleSheetsPage file import workflow", () => {
   });
 
   it("provides preview, mapping, and import confirmation", () => {
-    expect(page).toMatch(/Preview & map/);
+    expect(page).toMatch(/Match Sheets & Columns/);
     expect(page).toMatch(/entityFields/);
-    expect(page).toMatch(/showImportConfirm/);
-    expect(page).toMatch(/Confirm import/);
-    expect(page).toMatch(/disabled=\{importing/);
+    expect(page).toMatch(/showRawPreview/);
+    expect(page).toMatch(/Continue to Review & Import/);
+    expect(page).toMatch(/disabled=\{!canProceedToReview \|\| importing\}/);
   });
 
   it("persists mapped records and refreshes data", () => {
-    expect(page).toMatch(/createEntitiesBatch\(importTarget/);
+    expect(page).toMatch(/createEntitiesBatch\(targetEntity/);
     expect(page).toMatch(/ledgerly:data-updated/);
   });
 

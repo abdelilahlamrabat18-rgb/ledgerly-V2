@@ -8,7 +8,6 @@ import { useNotifications } from '../../context/NotificationContext';
 import { createEntitiesBatch, deleteEntity, entityFields, listEntity } from '../../services/dataService';
 import { listGoogleTabs, previewGoogleTab, syncGoogleTabs, startGoogleConnection, disconnectGoogle, loadGoogleConnection, type GoogleConnection, type GoogleTabInfo, type GoogleTabMapping, type GoogleSyncResult } from '../../services/googleSheets';
 import { toCSV, downloadCSV } from '../../lib/export';
-import { differenceInDays, parseISO } from 'date-fns';
 import type { EntityName, ImportFileFormat } from '../../types';
 
 const ENTITY_OPTIONS: { value: EntityName; label: string; keyFields: string[] }[] = [
@@ -18,7 +17,9 @@ const ENTITY_OPTIONS: { value: EntityName; label: string; keyFields: string[] }[
   { value: 'orders', label: 'Orders', keyFields: ['product', 'total', 'quantity', 'order_date', 'status'] },
 ];
 
-const ENTITY_IMPORT_ORDER: EntityName[] = ['clients', 'invoices', 'expenses', 'orders'];
+// Dependency-safe import order: clients first (referenced by orders/invoices),
+// then orders/invoices, then expenses.
+const IMPORT_SEQUENCE: EntityName[] = ['clients', 'orders', 'invoices', 'expenses'];
 
 // Sheet names that are helper/reference sheets and should be skipped during import.
 const HELPER_SHEETS = new Set([
@@ -136,6 +137,12 @@ function parseSheet(wb: XLSX.WorkBook, sheetName: string, formatLabel: string): 
 function mappingStorageKey(entity: EntityName) {
   return `ledgerly:import-mapping:${entity}`;
 }
+
+function headerSignatureMappingKey(headers: string[], entity: EntityName) {
+  const sig = headers.map(h => normalizeHeader(h)).join('|');
+  return `ledgerly:import-mapping-sig:${entity}:${sig}`;
+}
+
 function loadSavedMapping(entity: EntityName): Record<string, string> {
   try {
     const raw = window.localStorage.getItem(mappingStorageKey(entity));
@@ -144,6 +151,16 @@ function loadSavedMapping(entity: EntityName): Record<string, string> {
     return {};
   }
 }
+
+function loadSavedMappingBySignature(headers: string[], entity: EntityName): Record<string, string> {
+  try {
+    const raw = window.localStorage.getItem(headerSignatureMappingKey(headers, entity));
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
 function saveMapping(entity: EntityName, mapping: Record<string, string>) {
   try {
     window.localStorage.setItem(mappingStorageKey(entity), JSON.stringify(mapping));
@@ -151,6 +168,15 @@ function saveMapping(entity: EntityName, mapping: Record<string, string>) {
     // Ignore storage failures.
   }
 }
+
+function saveMappingBySignature(headers: string[], entity: EntityName, mapping: Record<string, string>) {
+  try {
+    window.localStorage.setItem(headerSignatureMappingKey(headers, entity), JSON.stringify(mapping));
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
 function recordDuplicateKey(target: EntityName, record: Record<string, unknown>) {
   if (target === 'invoices') return `invoice:${String(record.invoice_number || '').trim().toLowerCase()}`;
   if (target === 'clients') return `client:${String(record.name || '').trim().toLowerCase()}|${String(record.email || '').trim().toLowerCase()}`;
@@ -344,51 +370,13 @@ function getMappingCompleteness(target: EntityName, headers: string[], mapping: 
   return { mapped, total: fields.length, required, requiredTotal, isComplete: required === requiredTotal };
 }
 
-function chooseInitialSheet(names: string[]): string | null {
-  if (!names.length) return null;
-  const lower = names.map((n) => n.toLowerCase().trim());
-  const summaryNames = new Set(['summary', 'dashboard summary', 'read me', 'overview', 'instructions']);
-  const operationalIndex = lower.findIndex((name) => ENTITY_OPTIONS.some((option) => option.value === name || option.label.toLowerCase() === name));
-  if (operationalIndex >= 0) return names[operationalIndex];
-  const nonSummaryIndex = lower.findIndex((name) => !summaryNames.has(name));
-  if (nonSummaryIndex >= 0) return names[nonSummaryIndex];
-  return names[0];
-}
-
-function autoDetectSheet(names: string[]): string | null {
-  return chooseInitialSheet(names);
-}
-
-function parseAmount(value: string) {
-  const cleaned = String(value || '').replace(/[$,\s]/g, '');
-  const parsed = Number(cleaned);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-function parseDate(value: string) {
-  const text = String(value || '').trim();
-  if (!text) return new Date().toISOString().slice(0, 10);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
-  const usDate = text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/);
-  if (usDate) {
-    const year = usDate[3].length === 2 ? `20${usDate[3]}` : usDate[3];
-    return `${year}-${usDate[1].padStart(2, '0')}-${usDate[2].padStart(2, '0')}`;
-  }
-  const parsed = new Date(text);
-  if (Number.isNaN(parsed.getTime())) return new Date().toISOString().slice(0, 10);
-  return parsed.toISOString().slice(0, 10);
-}
-function rowValue(row: string[], headers: string[], mapping: Record<string, string>, field: string) {
-  const header = mapping[field];
-  if (!header) return '';
-  const index = headers.indexOf(header);
-  return index < 0 ? '' : String(row[index] ?? '').trim();
-}
 function requiredFields(target: EntityName) {
   if (target === 'clients') return ['name'];
   if (target === 'invoices') return ['invoice_number', 'amount'];
   if (target === 'expenses') return ['description', 'amount'];
   return ['product', 'total'];
 }
+
 function validateMapping(target: EntityName, headers: string[], mapping: Record<string, string>) {
   for (const field of requiredFields(target)) {
     const header = mapping[field];
@@ -400,6 +388,13 @@ function validateMapping(target: EntityName, headers: string[], mapping: Record<
     if (header && !headers.includes(header)) return 'A mapped column no longer exists. Load the data again.';
   }
   return null;
+}
+
+function rowValue(row: string[], headers: string[], mapping: Record<string, string>, field: string) {
+  const header = mapping[field];
+  if (!header) return '';
+  const index = headers.indexOf(header);
+  return index < 0 ? '' : String(row[index] ?? '').trim();
 }
 
 function mapRecord(target: EntityName, headers: string[], row: string[], mapping: Record<string, string>, userId?: string, getVendorCategory?: (description: string) => string | undefined) {
@@ -434,6 +429,33 @@ function mapRecord(target: EntityName, headers: string[], row: string[], mapping
   const status = get('status').toLowerCase();
   const clientId = get('client_id');
   return { ...common, product, quantity: Math.max(1, Math.floor(quantity)), total, status: validStatus.includes(status) ? status : 'pending', order_date: parseDate(get('order_date')), notes: opt('notes'), ...(clientId ? { client_id: clientId } : {}) };
+}
+
+function parseAmount(value: string) {
+  const cleaned = String(value || '').replace(/[$,\s%]/g, '');
+  if (!cleaned) return null;
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function parseDate(value: string) {
+  const text = String(value || '').trim();
+  if (!text) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+  const usDate = text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/);
+  if (usDate) {
+    const year = usDate[3].length === 2 ? `20${usDate[3]}` : usDate[3];
+    return `${year}-${usDate[1].padStart(2, '0')}-${usDate[2].padStart(2, '0')}`;
+  }
+  const excelSerial = Number(text);
+  if (Number.isFinite(excelSerial) && excelSerial > 1 && excelSerial < 100000) {
+    const excelEpoch = new Date(Date.UTC(1899, 11, 30));
+    const d = new Date(excelEpoch.getTime() + Math.floor(excelSerial) * 86400000);
+    return d.toISOString().slice(0, 10);
+  }
+  const parsed = new Date(text);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toISOString().slice(0, 10);
 }
 
 function HygieneStat({ label, value, color }: { label: string; value: number; color: string }) {
@@ -490,8 +512,7 @@ function analyzeHygiene(target: EntityName, headers: string[], rows: string[][],
         const value = idx >= 0 ? row[idx]?.trim() : '';
         if (value) {
           const parsed = parseDate(value);
-          const parsedDate = new Date(parsed);
-          if (Number.isNaN(parsedDate.getTime()) || !/^\d{4}-\d{2}-\d{2}$/.test(parsed)) {
+          if (!parsed) {
             issues.push(`Invalid date in ${field.replace(/_/g, ' ')}`);
           }
         }
@@ -548,42 +569,8 @@ export function GoogleSheetsPage() {
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  function mapRecord(target: EntityName, headers: string[], row: string[], mapping: Record<string, string>, userId?: string) {
-    const get = (field: string) => rowValue(row, headers, mapping, field);
-    const opt = (field: string) => { const v = get(field); return v || null; };
-    const common: Record<string, unknown> = userId ? { user_id: userId } : {};
-    if (target === 'clients') {
-      const name = get('name');
-      return name ? { ...common, name, email: opt('email'), phone: opt('phone'), company: opt('company'), address: opt('address'), notes: opt('notes') } : null;
-    }
-    if (target === 'invoices') {
-      const invoiceNumber = get('invoice_number');
-      const amount = parseAmount(get('amount'));
-      if (!invoiceNumber || amount === null || amount < 0) return null;
-      const validStatus = ['draft', 'pending', 'paid', 'overdue', 'cancelled'];
-      const status = get('status').toLowerCase();
-      const clientId = get('client_id');
-      return { ...common, invoice_number: invoiceNumber, amount, status: validStatus.includes(status) ? status : 'draft', issue_date: parseDate(get('issue_date')), due_date: get('due_date') ? parseDate(get('due_date')) : null, notes: opt('notes'), ...(clientId ? { client_id: clientId } : {}) };
-    }
-    if (target === 'expenses') {
-      const description = get('description');
-      const amount = parseAmount(get('amount'));
-      if (!description || amount === null || amount < 0) return null;
-      const vendorCategory = getVendorCategory(description);
-      return { ...common, description, category: get('category') || vendorCategory || 'Other', amount, date: parseDate(get('date')), notes: opt('notes') };
-    }
-    const product = get('product');
-    const total = parseAmount(get('total'));
-    if (!product || total === null || total < 0) return null;
-    const quantity = parseAmount(get('quantity')) || 1;
-    const validStatus = ['pending', 'processing', 'completed', 'cancelled'];
-    const status = get('status').toLowerCase();
-    const clientId = get('client_id');
-    return { ...common, product, quantity: Math.max(1, Math.floor(quantity)), total, status: validStatus.includes(status) ? status : 'pending', order_date: parseDate(get('order_date')), notes: opt('notes'), ...(clientId ? { client_id: clientId } : {}) };
-  }
+  const [importStep, setImportStep] = useState<'upload' | 'match' | 'review' | 'done'>('upload');
 
-  const [headers, setHeaders] = useState<string[] | null>(null);
-  const [rows, setRows] = useState<string[][]>([]);
   const [fileName, setFileName] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [fileLoading, setFileLoading] = useState(false);
@@ -592,23 +579,16 @@ export function GoogleSheetsPage() {
   const [fileFormat, setFileFormat] = useState<ImportFileFormat | null>(null);
   const [workbook, setWorkbook] = useState<XLSX.WorkBook | null>(null);
   const [sheetNames, setSheetNames] = useState<string[]>([]);
-  const [selectedSheet, setSelectedSheet] = useState<string | null>(null);
+  const [activeSheet, setActiveSheet] = useState<string | null>(null);
   const [sheetStates, setSheetStates] = useState<Record<string, SheetState>>({});
-
-  const [importTarget, setImportTarget] = useState<EntityName>('clients');
-  const [mapping, setMapping] = useState<Record<string, string>>({});
-  const [importing, setImporting] = useState(false);
-  const [importResult, setImportResult] = useState<{ imported: number; skipped?: number } | null>(null);
-  const [importError, setImportError] = useState<string | null>(null);
-  const [showImportConfirm, setShowImportConfirm] = useState(false);
   const [skipDuplicates, setSkipDuplicates] = useState(true);
-  const [importSources, setImportSources] = useState<ImportSource[]>(() => loadImportSources());
-  const [duplicateCount, setDuplicateCount] = useState(0);
-  const [mappingCompleteness, setMappingCompleteness] = useState<{ mapped: number; total: number; required: number; requiredTotal: number; isComplete: boolean } | null>(null);
-  const [hygieneSummary, setHygieneSummary] = useState<HygieneSummary | null>(null);
-  const [showHygieneDetails, setShowHygieneDetails] = useState(false);
-  const [structuralWarning, setStructuralWarning] = useState<string | null>(null);
-  const [singleImportSuccess, setSingleImportSuccess] = useState<{ imported: number; sheetName: string; remainingTabs: string[] } | null>(null);
+  const [showUnmappedOnly, setShowUnmappedOnly] = useState(false);
+  const [showRawPreview, setShowRawPreview] = useState(false);
+
+  const [importing, setImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<{ current: EntityName | null; status: 'idle' | 'importing' | 'done' | 'error'; imported: number; error: string | null } | null>(null);
+  const [importResult, setImportResult] = useState<{ imported: number; skipped: number; sheets: Array<{ sheetName: string; targetEntity: EntityName; imported: number; skipped: number; error: string | null }>} | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
 
   // Google Sheets multi-tab connection state
   const [googleConnection, setGoogleConnection] = useState<GoogleConnection | null>(null);
@@ -626,6 +606,8 @@ export function GoogleSheetsPage() {
   const [googleSyncing, setGoogleSyncing] = useState(false);
   const [googleSyncResult, setGoogleSyncResult] = useState<GoogleSyncResult | null>(null);
 
+  const [importSources, setImportSources] = useState<ImportSource[]>(() => loadImportSources());
+
   // Load persisted workbook session on mount
   useEffect(() => {
     const session = loadWorkbookSession();
@@ -634,21 +616,7 @@ export function GoogleSheetsPage() {
       setFileFormat(session.fileFormat);
       setSheetNames(session.sheetNames);
       setSheetStates(session.sheetStates);
-      setSelectedSheet(session.selectedSheet);
-      // Restore the selected sheet's data to live preview
-      const selectedState = session.sheetStates[session.selectedSheet || ''];
-      if (selectedState) {
-        setHeaders(selectedState.headers);
-        setRows(selectedState.rows);
-        setImportTarget(selectedState.targetEntity);
-        setMapping(selectedState.mapping);
-        setMappingCompleteness(selectedState.mappingCompleteness);
-        setStructuralWarning(selectedState.structuralWarning);
-        setHygieneSummary(selectedState.hygieneSummary);
-        setDuplicateCount(selectedState.duplicateCount);
-      }
-      // Note: workbook (XLSX.WorkBook) cannot be serialized to sessionStorage,
-      // but we have all the parsed sheet data in sheetStates
+      setActiveSheet(session.selectedSheet);
     }
   }, []);
 
@@ -660,12 +628,12 @@ export function GoogleSheetsPage() {
         fileFormat: fileFormat!,
         sheetNames,
         sheetStates,
-        selectedSheet,
+        selectedSheet: activeSheet,
       });
     } else {
       clearWorkbookSession();
     }
-  }, [fileName, fileFormat, sheetNames, sheetStates, selectedSheet]);
+  }, [fileName, fileFormat, sheetNames, sheetStates, activeSheet]);
 
   // Load Google Sheets connection on mount
   useEffect(() => {
@@ -681,18 +649,6 @@ export function GoogleSheetsPage() {
     return () => { cancelled = true; };
   }, []);
 
-  function resetMappingState(nextTarget?: EntityName) {
-    setImportTarget(nextTarget ?? 'clients');
-    setMapping({});
-    setMappingCompleteness(null);
-    setImportResult(null);
-    setImportError(null);
-    setShowImportConfirm(false);
-    setHygieneSummary(null);
-    setStructuralWarning(null);
-    setDuplicateCount(0);
-  }
-
   function getSheetState(sheetName: string): SheetState | null {
     return sheetStates[sheetName] || null;
   }
@@ -704,28 +660,21 @@ export function GoogleSheetsPage() {
     }));
   }
 
-  function clearWorkbook() {
-    setHeaders(null);
-    setRows([]);
+  function resetToUpload() {
+    setImportStep('upload');
     setFileName(null);
     setFileFormat(null);
     setWorkbook(null);
     setSheetNames([]);
-    setSelectedSheet(null);
+    setActiveSheet(null);
     setSheetStates({});
     setFileError(null);
-    setImportTarget('clients');
-    setMapping({});
-    setMappingCompleteness(null);
     setImportResult(null);
     setImportError(null);
-    setShowImportConfirm(false);
-    setHygieneSummary(null);
-    setDuplicateCount(0);
-    setStructuralWarning(null);
-    setSingleImportSuccess(null);
+    setImportProgress(null);
+    setImporting(false);
     clearWorkbookSession();
-    toast('Workbook cleared. Upload a new file to start importing.', 'success');
+    toast('Import reset. Upload a new file to start.', 'success');
   }
 
   function applyParsed(parsed: { headers: string[]; rows: string[][] }, sourceLabel: string, sheetName?: string, forcePreview = false) {
@@ -734,14 +683,10 @@ export function GoogleSheetsPage() {
       throw new Error(`This file has more than ${MAX_ROWS.toLocaleString()} data rows. Split it into smaller imports.`);
     }
 
-    // Determine target entity: prefer sheet-name-based detection for workbook sheets,
-    // falling back to header-based detection. Single-file imports (CSV/JSON) always
-    // use header-based detection since there is no sheet name.
     let targetEntity: EntityName;
     if (sheetName) {
       const fromName = detectEntityFromSheetName(sheetName);
       if (fromName === null) {
-        // Helper/reference sheet (Guide, Dashboard, Lists, etc.) — skip it.
         const newSheetState: SheetState = {
           headers: parsed.headers,
           rows: parsed.rows,
@@ -756,15 +701,8 @@ export function GoogleSheetsPage() {
           importedCount: 0,
         };
         updateSheetState(sheetName, newSheetState);
-        if (forcePreview || selectedSheet === sheetName) {
-          setHeaders(parsed.headers);
-          setRows(parsed.rows);
-          setImportTarget('clients');
-          setMapping({});
-          setMappingCompleteness(null);
-          setStructuralWarning(newSheetState.structuralWarning);
-          setHygieneSummary(null);
-          setDuplicateCount(0);
+        if (forcePreview || activeSheet === sheetName) {
+          setActiveSheet(sheetName);
         }
         toast(`Skipped helper sheet "${sheetName}".`);
         return;
@@ -775,9 +713,16 @@ export function GoogleSheetsPage() {
     }
 
     const nextMapping = autoMapHeaders(parsed.headers, targetEntity);
-    const saved = loadSavedMapping(targetEntity);
+    const savedBySig = loadSavedMappingBySignature(parsed.headers, targetEntity);
+    const savedByEntity = loadSavedMapping(targetEntity);
     for (const field of entityFields[targetEntity]) {
-      if (!nextMapping[field] && saved[field] && parsed.headers.includes(saved[field])) nextMapping[field] = saved[field];
+      if (!nextMapping[field]) {
+        if (savedBySig[field] && parsed.headers.includes(savedBySig[field])) {
+          nextMapping[field] = savedBySig[field];
+        } else if (savedByEntity[field] && parsed.headers.includes(savedByEntity[field])) {
+          nextMapping[field] = savedByEntity[field];
+        }
+      }
     }
     const completeness = getMappingCompleteness(targetEntity, parsed.headers, nextMapping);
     const warning = isSummaryReport(parsed.headers, parsed.rows)
@@ -785,13 +730,12 @@ export function GoogleSheetsPage() {
       : null;
 
     if (sheetName) {
-      // Multi-sheet workbook: store state per sheet
       const newSheetState: SheetState = {
         headers: parsed.headers,
         rows: parsed.rows,
         targetEntity,
         mapping: nextMapping,
-        included: !warning, // Auto-include if not a summary report
+        included: !warning,
         hygieneSummary: null,
         mappingCompleteness: completeness,
         duplicateCount: 0,
@@ -800,76 +744,47 @@ export function GoogleSheetsPage() {
         importedCount: 0,
       };
       updateSheetState(sheetName, newSheetState);
-      
-      // If this is the selected sheet, update the live preview
-      if (forcePreview || selectedSheet === sheetName) {
-        setHeaders(parsed.headers);
-        setRows(parsed.rows);
-        setImportTarget(targetEntity);
-        setMapping(nextMapping);
-        setMappingCompleteness(completeness);
-        setStructuralWarning(warning);
-        setHygieneSummary(null);
-        setDuplicateCount(0);
+      if (forcePreview || activeSheet === sheetName || !activeSheet) {
+        setActiveSheet(sheetName);
       }
-    } else {
-      // Single file (CSV, JSON): use legacy state
-      setImportTarget(targetEntity);
-      setMapping(nextMapping);
-      setMappingCompleteness(completeness);
-      setHeaders(parsed.headers);
-      setRows(parsed.rows);
-      setStructuralWarning(warning);
-      setHygieneSummary(null);
-      setDuplicateCount(0);
     }
-    toast(`Loaded ${sourceLabel}. Map columns to import.`, 'success');
+    toast(`Loaded ${sourceLabel}.`, 'success');
   }
 
   function loadWorkbookSheet(wb: XLSX.WorkBook, sheet: string, format: ImportFileFormat, name: string) {
     try {
       const parsed = parseSheet(wb, sheet, format.toUpperCase());
-      setSelectedSheet(sheet);
-      // forcePreview=true ensures live preview is set even though selectedSheet
-      // state is stale within this synchronous handler.
       applyParsed(parsed, `${name} (${sheet})`, sheet, true);
     } catch (err) {
-      setHeaders(null);
-      setRows([]);
-      setSelectedSheet(sheet);
-      setFileError(err instanceof Error ? err.message : 'Could not read this sheet.');
+      setSheetStates(prev => ({
+        ...prev,
+        [sheet]: {
+          headers: [],
+          rows: [],
+          targetEntity: 'clients',
+          mapping: {},
+          included: false,
+          hygieneSummary: null,
+          mappingCompleteness: null,
+          duplicateCount: 0,
+          structuralWarning: 'Could not read this sheet.',
+          imported: false,
+          importedCount: 0,
+        },
+      }));
     }
   }
 
-  function switchSheet(sheetName: string) {
-    const state = getSheetState(sheetName);
-    if (!state) return;
-    
-    setSelectedSheet(sheetName);
-    setHeaders(state.headers);
-    setRows(state.rows);
-    setImportTarget(state.targetEntity);
-    setMapping(state.mapping);
-    setMappingCompleteness(state.mappingCompleteness);
-    setStructuralWarning(state.structuralWarning);
-    setHygieneSummary(state.hygieneSummary);
-    setDuplicateCount(state.duplicateCount);
-    setImportResult(null);
-    setImportError(null);
-    setShowImportConfirm(false);
-  }
-
   async function handleFile(file: File) {
-    resetMappingState();
-    setSheetStates({});
     setFileError(null);
-    setHeaders(null);
-    setRows([]);
+    setSheetStates({});
+    setActiveSheet(null);
     setFileName(file.name);
     setWorkbook(null);
     setSheetNames([]);
-    setSelectedSheet(null);
-    setFileFormat(null);
+    setImportResult(null);
+    setImportError(null);
+    setImportStep('upload');
     const format = detectFormat(file);
     if (!format) { setFileError('Upload a .csv, .xlsx, .xls, or .json file.'); return; }
     if (file.size > MAX_BYTES) { setFileError('File is too large (max 10 MB).'); return; }
@@ -890,12 +805,6 @@ export function GoogleSheetsPage() {
         if (!wb.SheetNames.length) throw new Error('This workbook has no sheets.');
         setWorkbook(wb);
         setSheetNames(wb.SheetNames);
-
-        // Parse all sheets and initialize their states via applyParsed (applies
-        // sheet-name-based entity detection and skips helper sheets).
-        // Keep local parsed results so auto-selection does not depend on the
-        // still-stale sheetStates state (React batches the setSheetStates calls
-        // above, so sheetStates is not yet updated at this point).
         const parsedResults: Array<{ sheetName: string; parsed: { headers: string[]; rows: string[][] } }> = [];
         for (const sheetName of wb.SheetNames) {
           try {
@@ -903,7 +812,6 @@ export function GoogleSheetsPage() {
             parsedResults.push({ sheetName, parsed });
             applyParsed(parsed, `${file.name} (${sheetName})`, sheetName);
           } catch {
-            // If a sheet fails to parse, mark it as excluded
             setSheetStates(prev => ({
               ...prev,
               [sheetName]: {
@@ -922,19 +830,14 @@ export function GoogleSheetsPage() {
             }));
           }
         }
-
-        // Auto-select the first operational sheet that is not a helper/reference
-        // sheet (Guide, Dashboard, etc.) and not a summary report. Use local
-        // parsedResults because sheetStates is still stale from the batched
-        // updates above. Fall back to the first sheet if nothing matches.
         const auto = parsedResults.find(({ sheetName, parsed }) => {
           const fromName = detectEntityFromSheetName(sheetName);
           return fromName !== null && !isSummaryReport(parsed.headers, parsed.rows);
         })?.sheetName || wb.SheetNames.find((name) => detectEntityFromSheetName(name) !== null) || wb.SheetNames[0];
-
         if (auto) {
-          loadWorkbookSheet(wb, auto, format, file.name);
+          setActiveSheet(auto);
         }
+        setImportStep('match');
       }
     } catch (err) {
       setFileError(err instanceof Error ? err.message : 'Could not read this file.');
@@ -950,347 +853,64 @@ export function GoogleSheetsPage() {
     if (file) void handleFile(file);
   }
 
-  const previewRows = rows.slice(0, 20);
+  function switchSheet(sheetName: string) {
+    const state = getSheetState(sheetName);
+    if (!state) return;
+    setActiveSheet(sheetName);
+  }
+
+  function updateMapping(sheetName: string, header: string, field: string) {
+    const prev = sheetStates[sheetName]?.mapping ?? {};
+    const next = { ...prev };
+    if (field) {
+      next[field] = header;
+    } else {
+      // Unmapping: remove any field that maps to this header
+      Object.entries(prev).forEach(([f, h]) => { if (h === header) delete next[f]; });
+    }
+    updateSheetState(sheetName, { mapping: next });
+    if (activeHeaders.length > 0) {
+      saveMappingBySignature(activeHeaders, sheetStates[sheetName]?.targetEntity ?? 'clients', next);
+    }
+  }
+
+  function getMappingForSheet(sheetName: string) {
+    return sheetStates[sheetName]?.mapping ?? {};
+  }
+
+  const activeSheetState = activeSheet ? sheetStates[activeSheet] : null;
+  const activeHeaders = activeSheetState?.headers ?? [];
+  const activeRows = activeSheetState?.rows ?? [];
+
+  const entitySheets = useMemo(() => {
+    return sheetNames.filter(name => {
+      const state = sheetStates[name];
+      return state && state.targetEntity && !state.structuralWarning && state.headers.length > 0;
+    });
+  }, [sheetNames, sheetStates]);
+
+  const helperSheets = useMemo(() => {
+    return sheetNames.filter(name => {
+      const state = sheetStates[name];
+      return state && (!state.targetEntity || state.structuralWarning || state.headers.length === 0);
+    });
+  }, [sheetNames, sheetStates]);
+
+  const readySheetNames = useMemo(() => {
+    return entitySheets.filter(name => {
+      const state = sheetStates[name];
+      return state && state.mappingCompleteness?.isComplete && !state.structuralWarning && state.included;
+    });
+  }, [sheetNames, sheetStates]);
+
+  const canProceedToReview = readySheetNames.length > 0;
+
   const mappingError = useMemo(() => {
-    if (!headers || !headers.length) return null;
-    return validateMapping(importTarget, headers, mapping);
-  }, [headers, importTarget, mapping]);
+    if (!activeSheetState || !activeHeaders.length) return null;
+    return validateMapping(activeSheetState.targetEntity, activeHeaders, getMappingForSheet(activeSheet as string));
+  }, [activeSheet, activeSheetState, activeHeaders]);
 
-  const mappingComplete = useMemo(() => {
-    if (!headers || !headers.length) return null;
-    return getMappingCompleteness(importTarget, headers, mapping);
-  }, [headers, importTarget, mapping]);
-
-  function updateMapping(field: string, header: string) {
-    setMapping((prev) => ({ ...prev, [field]: header }));
-    // Also update the sheet state if we're in multi-sheet mode
-    if (selectedSheet && workbook) {
-      updateSheetState(selectedSheet, { mapping: { ...sheetStates[selectedSheet]?.mapping, [field]: header } });
-    }
-  }
-  function resetMapping() { setMapping({}); setImportResult(null); setImportError(null); }
-
-  function startImport() {
-    if (structuralWarning) { setImportError(structuralWarning); return; }
-    if (!headers || !headers.length) { setImportError('Load a file with a header row before importing.'); return; }
-    if (!mappingComplete?.isComplete) { setImportError('Please map all required fields before importing.'); return; }
-    setImportError(null);
-    setImportResult(null);
-    // Compute hygiene summary
-    void (async () => {
-      try {
-        const existing = await listEntity(importTarget);
-        const existingKeys = new Set(existing.map((record) => recordDuplicateKey(importTarget, record as Record<string, unknown>)));
-        const summary = analyzeHygiene(importTarget, headers, rows, mapping, existingKeys, getVendorCategory);
-        setHygieneSummary(summary);
-        // Also update sheet state if in multi-sheet mode
-        if (selectedSheet && workbook) {
-          updateSheetState(selectedSheet, { hygieneSummary: summary });
-        }
-        setShowHygieneDetails(false);
-      } catch {
-        setHygieneSummary(null);
-        if (selectedSheet && workbook) {
-          updateSheetState(selectedSheet, { hygieneSummary: null });
-        }
-      }
-      setShowImportConfirm(true);
-    })();
-  }
-
-  async function confirmImportAll() {
-    if (!workbook || !sheetNames.length) {
-      setImportError('No workbook loaded.');
-      return;
-    }
-
-    // Collect all ready sheets in the correct import order
-    const readySheets: Array<{ sheetName: string; targetEntity: EntityName; state: SheetState }> = [];
-    for (const entityType of ENTITY_IMPORT_ORDER) {
-      for (const sheetName of sheetNames) {
-        const state = sheetStates[sheetName];
-        if (state && state.mappingCompleteness?.isComplete && !state.structuralWarning && state.included && state.targetEntity === entityType) {
-          readySheets.push({ sheetName, targetEntity: entityType, state });
-        }
-      }
-    }
-
-    if (readySheets.length === 0) {
-      setImportError('No sheets are ready to import. Please map all required fields for at least one sheet.');
-      return;
-    }
-
-    setImporting(true);
-    setImportError(null);
-    setImportResult(null);
-
-    try {
-      let totalImported = 0;
-      let totalSkipped = 0;
-      const newImportSources: ImportSource[] = [];
-      const sheetErrors: Array<{ sheetName: string; targetEntity: EntityName; message: string }> = [];
-
-      // Process each ready sheet in order
-      for (const { sheetName, targetEntity, state } of readySheets) {
-        const dataRows = state.rows.filter((row) => row.some((cell) => String(cell || '').trim()));
-        const records = dataRows
-          .map((row) => mapRecord(targetEntity, state.headers, row, state.mapping, user?.id))
-          .filter((record): record is NonNullable<typeof record> => record !== null);
-
-        console.log('[ledgerly][import] confirmImportAll sheet', {
-          sheetName,
-          targetTable: targetEntity,
-          authUserId: user?.id,
-          file: activeLabel,
-          totalDataRows: dataRows.length,
-          mappedRecords: records.length,
-          mapping: state.mapping,
-        });
-
-        let imported = 0;
-        let skipped = Math.max(dataRows.length - records.length, 0);
-        let recordsToImport = records;
-
-        if (recordsToImport.length === 0) {
-          sheetErrors.push({ sheetName, targetEntity, message: 'No valid rows could be mapped from this sheet.' });
-          continue;
-        }
-
-        if (skipDuplicates && state.duplicateCount > 0) {
-          try {
-            const existing = await listEntity(targetEntity);
-            const existingKeys = new Set(existing.map((record) => recordDuplicateKey(targetEntity, record as Record<string, unknown>)));
-            recordsToImport = records.filter((record) => !existingKeys.has(recordDuplicateKey(targetEntity, record as Record<string, unknown>)));
-            skipped += records.length - recordsToImport.length;
-          } catch {
-            // If duplicate lookup fails, continue with all mapped records.
-          }
-        }
-
-        if (recordsToImport.length === 0) {
-          sheetErrors.push({ sheetName, targetEntity, message: 'All rows are duplicates of existing records.' });
-          continue;
-        }
-
-        saveMapping(targetEntity, state.mapping);
-
-        // Save vendor-category memory for expenses
-        if (targetEntity === 'expenses') {
-          for (const record of recordsToImport) {
-            const expenseRecord = record as Record<string, unknown> & { description?: string; category?: string };
-            const description = expenseRecord.description;
-            const category = expenseRecord.category;
-            if (description && category && category !== 'Other') {
-              setVendorCategory(description, category);
-            }
-          }
-        }
-
-        try {
-          const inserted = await createEntitiesBatch(targetEntity, recordsToImport as Record<string, unknown>[], user?.id);
-          const actuallyInserted = Array.isArray(inserted) ? inserted.length : 0;
-          imported = actuallyInserted;
-          if (actuallyInserted === 0) {
-            sheetErrors.push({ sheetName, targetEntity, message: 'Insert returned no records.' });
-            continue;
-          }
-          const batchId = `import-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-          const source: ImportSource = {
-            batchId,
-            fileName: fileName || 'File',
-            sheetName,
-            targetEntity,
-            rowCount: recordsToImport.length,
-            importedAt: new Date().toISOString(),
-            status: 'active',
-            recordIds: (inserted as Array<{ id?: string }>).map((record) => String(record.id || '')).filter(Boolean),
-          };
-          newImportSources.push(source);
-        } catch (err) {
-          const message = err instanceof Error ? err.message : `Import failed for ${sheetName}.`;
-          console.error('[ledgerly][import] batch insert failed', { targetTable: targetEntity, sheetName, authUserId: user?.id, error: err });
-          sheetErrors.push({ sheetName, targetEntity, message });
-          toast(`Import failed for ${sheetName}: ${message}`, 'error');
-          continue;
-        }
-
-        totalImported += imported;
-        totalSkipped += skipped;
-      }
-
-      // Save all import sources
-      if (newImportSources.length) {
-        const nextSources = [...newImportSources, ...importSources];
-        setImportSources(nextSources);
-        saveImportSources(nextSources);
-      }
-
-      // Report per-sheet errors if any
-      if (sheetErrors.length > 0) {
-        const errorSummary = sheetErrors.map(e => `${e.sheetName} (${e.targetEntity}): ${e.message}`).join('; ');
-        console.error('[ledgerly][import] confirmImportAll sheet errors', { errors: sheetErrors });
-        setImportError(`Some sheets failed: ${errorSummary}`);
-      }
-
-      console.log('[ledgerly][import] confirmImportAll finished', { totalImported, totalSkipped, sheets: readySheets.map(s => s.sheetName) });
-      
-      // Mark all imported sheets as imported
-      for (const { sheetName, state } of readySheets) {
-        const dataRows = state.rows.filter((row) => row.some((cell) => String(cell || '').trim()));
-        const records = dataRows
-          .map((row) => mapRecord(state.targetEntity, state.headers, row, state.mapping, user?.id))
-          .filter((record): record is NonNullable<typeof record> => record !== null);
-        updateSheetState(sheetName, { imported: true, importedCount: records.length, included: false });
-      }
-      
-      setImportResult({ imported: totalImported, skipped: totalSkipped });
-      
-      if (totalImported > 0) {
-        toast(`Imported ${totalImported} row(s) across ${readySheets.length - sheetErrors.length} sheet(s).`, 'success');
-        window.dispatchEvent(new Event('ledgerly:data-updated'));
-        navigate('/app');
-        setTimeout(() => window.dispatchEvent(new Event('ledgerly:data-updated')), 150);
-        return;
-      }
-      if (sheetErrors.length > 0) {
-        toast('Import failed for all sheets. Check the error details above.', 'error');
-      } else {
-        toast('No valid rows were imported. Check your mapping and data.', 'error');
-      }
-    } catch (err) {
-      console.error('[ledgerly][import] confirmImportAll fatal error', { authUserId: user?.id, error: err });
-      const message = err instanceof Error ? err.message : 'Import failed.';
-      setImportError(message);
-      toast(message, 'error');
-    } finally {
-      setImporting(false);
-      setShowImportConfirm(false);
-    }
-  }
-
-  async function confirmImport() {
-    if (structuralWarning || !headers || !mappingComplete?.isComplete) {
-      setImportError(structuralWarning || (!mappingComplete?.isComplete ? 'Please map all required fields before importing.' : 'Load a file before importing.'));
-      setShowImportConfirm(false);
-      return;
-    }
-    setImporting(true);
-    setImportError(null);
-    setImportResult(null);
-    try {
-      const dataRows = rows.filter((row) => row.some((cell) => String(cell || '').trim()));
-      const records = dataRows
-        .map((row) => mapRecord(importTarget, headers, row, mapping, user?.id))
-        .filter((record): record is NonNullable<typeof record> => record !== null);
-      console.log('[ledgerly][import] confirmImport start', {
-        targetTable: importTarget,
-        authUserId: user?.id,
-        file: activeLabel,
-        totalDataRows: dataRows.length,
-        mappedRecords: records.length,
-        mapping,
-        samplePayload: records[0] ?? null,
-      });
-      let imported = 0;
-      let skipped = Math.max(dataRows.length - records.length, 0);
-      let recordsToImport = records;
-      if (skipDuplicates && duplicateCount > 0) {
-        try {
-          const existing = await listEntity(importTarget);
-          const existingKeys = new Set(existing.map((record) => recordDuplicateKey(importTarget, record as Record<string, unknown>)));
-          recordsToImport = records.filter((record) => !existingKeys.has(recordDuplicateKey(importTarget, record as Record<string, unknown>)));
-          skipped += records.length - recordsToImport.length;
-        } catch {
-          // If duplicate lookup fails, continue with all mapped records.
-        }
-      }
-      saveMapping(importTarget, mapping);
-      // Save vendor-category memory for expenses
-      if (importTarget === 'expenses') {
-        for (const record of recordsToImport) {
-          const expenseRecord = record as Record<string, unknown> & { description?: string; category?: string };
-          const description = expenseRecord.description;
-          const category = expenseRecord.category;
-          if (description && category && category !== 'Other') {
-            setVendorCategory(description, category);
-          }
-        }
-      }
-      if (recordsToImport.length) {
-        try {
-          const inserted = await createEntitiesBatch(importTarget, recordsToImport as Record<string, unknown>[], user?.id);
-          imported = inserted.length || recordsToImport.length;
-          const batchId = `import-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-          const source: ImportSource = {
-            batchId,
-            fileName: fileName || 'File',
-            sheetName: selectedSheet || 'Sheet',
-            targetEntity: importTarget,
-            rowCount: recordsToImport.length,
-            importedAt: new Date().toISOString(),
-            status: 'active',
-            recordIds: (inserted as Array<{ id?: string }>).map((record) => String(record.id || '')).filter(Boolean),
-          };
-          const nextSources = [source, ...importSources];
-          setImportSources(nextSources);
-          saveImportSources(nextSources);
-        } catch (err) {
-          console.error('[ledgerly][import] batch insert failed', { targetTable: importTarget, authUserId: user?.id, error: err });
-          setImportError(err instanceof Error ? err.message : 'Import failed.');
-          toast(err instanceof Error ? err.message : 'Import failed.', 'error');
-          setImporting(false);
-          setShowImportConfirm(false);
-          return;
-        }
-      }
-      console.log('[ledgerly][import] confirmImport finished', { targetTable: importTarget, authUserId: user?.id, imported, skipped });
-      setImportResult({ imported, skipped });
-      if (imported > 0) {
-        void recordUsage(imported);
-        // Check if we're in a multi-sheet workbook with unimported tabs
-        const isMultiSheetWorkbook = isMultiSheet && selectedSheet;
-        const unimportedSheets = isMultiSheetWorkbook
-          ? sheetNames.filter(name => {
-              const state = sheetStates[name];
-              return state && !state.imported && state.headers?.length && !state.structuralWarning;
-            })
-          : [];
-
-        if (isMultiSheetWorkbook && unimportedSheets.length > 0) {
-          // Mark current sheet as imported, uncheck include toggle
-          if (selectedSheet) {
-            updateSheetState(selectedSheet, { imported: true, importedCount: imported, included: false });
-          }
-          // Switch to next unimported sheet
-          const nextSheet = unimportedSheets[0];
-          if (nextSheet) {
-            switchSheet(nextSheet);
-          }
-          // Show success banner with remaining tabs info
-          setSingleImportSuccess({ imported, sheetName: selectedSheet || '', remainingTabs: unimportedSheets });
-          toast(`Imported ${imported} row(s) from ${selectedSheet}. ${unimportedSheets.length} tab(s) remaining — ready to import.`, 'success');
-          window.dispatchEvent(new Event('ledgerly:data-updated'));
-        } else {
-          // Single file or all tabs imported - redirect to dashboard
-          toast(`Imported ${imported} row(s).`, 'success');
-          window.dispatchEvent(new Event('ledgerly:data-updated'));
-          navigate('/app');
-          setTimeout(() => window.dispatchEvent(new Event('ledgerly:data-updated')), 150);
-        }
-        return;
-      }
-      toast('No valid rows were imported. Check your mapping and data.', 'error');
-    } catch (err) {
-      console.error('[ledgerly][import] confirmImport fatal error', { targetTable: importTarget, authUserId: user?.id, error: err });
-      const message = err instanceof Error ? err.message : 'Import failed.';
-      setImportError(message);
-      toast(message, 'error');
-    } finally {
-      setImporting(false);
-      setShowImportConfirm(false);
-    }
-  }
-  // Google Sheets multi-tab connection handlers
+  // Google Sheets handlers (kept intact)
   async function connectGoogle() {
     setGoogleError(null);
     try {
@@ -1395,7 +1015,6 @@ export function GoogleSheetsPage() {
       setGoogleError('No tabs selected for import. Enable at least one tab and set its entity type.');
       return;
     }
-    // Validate all mappings
     for (const [sheetName, state] of includedTabs) {
       const err = validateMapping(state.targetEntity as EntityName, state.headers, state.mapping);
       if (err) {
@@ -1436,7 +1055,7 @@ export function GoogleSheetsPage() {
     saveImportSources(nextSources);
     window.dispatchEvent(new Event('ledgerly:data-updated'));
   }
-  function cancelImport() { if (!importing) setShowImportConfirm(false); }
+  function cancelImport() { if (!importing) setImportResult(null); }
   async function removeImport(source: ImportSource) {
     for (const id of source.recordIds) {
       try { await deleteEntity(source.targetEntity, id); } catch { /* continue */ }
@@ -1450,44 +1069,434 @@ export function GoogleSheetsPage() {
     window.dispatchEvent(new Event('ledgerly:data-updated'));
   }
 
-  useEffect(() => {
-    if (!headers || !headers.length || !rows.length) { setDuplicateCount(0); return; }
-    let cancelled = false;
-    void (async () => {
-      try {
-        const existing = await listEntity(importTarget);
-        const keys = new Set(existing.map((record) => recordDuplicateKey(importTarget, record as Record<string, unknown>)));
-        let count = 0;
-        for (const row of rows) {
-          const record = mapRecord(importTarget, headers, row, mapping, user?.id);
-          if (record && keys.has(recordDuplicateKey(importTarget, record as Record<string, unknown>))) count += 1;
-        }
-        if (!cancelled) {
-          setDuplicateCount(count);
-          // Also update sheet state if in multi-sheet mode
-          if (selectedSheet && workbook) {
-            updateSheetState(selectedSheet, { duplicateCount: count });
-          }
-        }
-      } catch {
-        if (!cancelled) {
-          setDuplicateCount(0);
-          if (selectedSheet && workbook) {
-            updateSheetState(selectedSheet, { duplicateCount: 0 });
+  async function runBatchImport() {
+    if (readySheetNames.length === 0) {
+      setImportError('No sheets are ready to import. Map required fields for at least one sheet.');
+      return;
+    }
+    setImportStep('review');
+    setImportError(null);
+    setImportResult(null);
+    setImportProgress(null);
+    setImporting(true);
+
+    try {
+      const readySheets: Array<{ sheetName: string; targetEntity: EntityName; state: SheetState }> = [];
+      for (const entityType of IMPORT_SEQUENCE) {
+        for (const sheetName of readySheetNames) {
+          const state = sheetStates[sheetName];
+          if (state && state.targetEntity === entityType) {
+            readySheets.push({ sheetName, targetEntity: entityType, state });
           }
         }
       }
-    })();
-    return () => { cancelled = true; };
-  }, [headers, rows, importTarget, mapping, user?.id, selectedSheet, workbook]);
 
-  const isMultiSheet = sheetNames.length > 1 && workbook && fileFormat && (fileFormat === 'xlsx' || fileFormat === 'xls');
-  const readySheetsCount = isMultiSheet ? sheetNames.filter(name => {
-    const state = sheetStates[name];
-    return state && state.mappingCompleteness?.isComplete && !state.structuralWarning && state.included;
-  }).length : 0;
+      const sheetResults: Array<{ sheetName: string; targetEntity: EntityName; imported: number; skipped: number; error: string | null }> = [];
+      let totalImported = 0;
+      let totalSkipped = 0;
+      const newImportSources: ImportSource[] = [];
 
-  const activeLabel = selectedSheet && fileName ? `${fileName} — ${selectedSheet}` : (fileName || 'File');
+      for (let i = 0; i < readySheets.length; i++) {
+        const { sheetName, targetEntity, state } = readySheets[i];
+        setImportProgress({ current: targetEntity, status: 'importing', imported: 0, error: null });
+
+        const dataRows = state.rows.filter((row) => row.some((cell) => String(cell || '').trim()));
+        const records = dataRows
+          .map((row) => mapRecord(targetEntity, state.headers, row, state.mapping, user?.id, getVendorCategory))
+          .filter((record): record is NonNullable<typeof record> => record !== null);
+
+        let imported = 0;
+        let skipped = Math.max(dataRows.length - records.length, 0);
+        let recordsToImport = records;
+
+        if (recordsToImport.length === 0) {
+          sheetResults.push({ sheetName, targetEntity, imported: 0, skipped: dataRows.length, error: 'No valid rows could be mapped from this sheet.' });
+          setImportProgress({ current: targetEntity, status: 'done', imported: 0, error: sheetResults[sheetResults.length - 1]!.error });
+          continue;
+        }
+
+        if (skipDuplicates && state.duplicateCount > 0) {
+          try {
+            const existing = await listEntity(targetEntity);
+            const existingKeys = new Set(existing.map((record) => recordDuplicateKey(targetEntity, record as Record<string, unknown>)));
+            recordsToImport = records.filter((record) => !existingKeys.has(recordDuplicateKey(targetEntity, record as Record<string, unknown>)));
+            skipped += records.length - recordsToImport.length;
+          } catch {
+            // If duplicate lookup fails, continue with all mapped records.
+          }
+        }
+
+        if (recordsToImport.length === 0) {
+          sheetResults.push({ sheetName, targetEntity, imported: 0, skipped, error: 'All rows are duplicates of existing records.' });
+          setImportProgress({ current: targetEntity, status: 'done', imported: 0, error: sheetResults[sheetResults.length - 1]!.error });
+          continue;
+        }
+
+        saveMapping(targetEntity, state.mapping);
+
+        if (targetEntity === 'expenses') {
+          for (const record of recordsToImport) {
+            const expenseRecord = record as Record<string, unknown> & { description?: string; category?: string };
+            const description = expenseRecord.description;
+            const category = expenseRecord.category;
+            if (description && category && category !== 'Other') {
+              setVendorCategory(description, category);
+            }
+          }
+        }
+
+        try {
+          const inserted = await createEntitiesBatch(targetEntity, recordsToImport as Record<string, unknown>[], user?.id);
+          const actuallyInserted = Array.isArray(inserted) ? inserted.length : 0;
+          imported = actuallyInserted;
+          if (actuallyInserted === 0) {
+            sheetResults.push({ sheetName, targetEntity, imported: 0, skipped, error: 'Insert returned no records.' });
+            setImportProgress({ current: targetEntity, status: 'done', imported: 0, error: sheetResults[sheetResults.length - 1]!.error });
+            continue;
+          }
+          const batchId = `import-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          const source: ImportSource = {
+            batchId,
+            fileName: fileName || 'File',
+            sheetName,
+            targetEntity,
+            rowCount: recordsToImport.length,
+            importedAt: new Date().toISOString(),
+            status: 'active',
+            recordIds: (inserted as Array<{ id?: string }>).map((record) => String(record.id || '')).filter(Boolean),
+          };
+          newImportSources.push(source);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : `Import failed for ${sheetName}.`;
+          console.error('[ledgerly][import] batch insert failed', { targetTable: targetEntity, sheetName, authUserId: user?.id, error: err });
+          sheetResults.push({ sheetName, targetEntity, imported: 0, skipped, error: message });
+          setImportProgress({ current: targetEntity, status: 'done', imported: 0, error: message });
+          continue;
+        }
+
+        totalImported += imported;
+        totalSkipped += skipped;
+        sheetResults.push({ sheetName, targetEntity, imported, skipped, error: null });
+        setImportProgress({ current: targetEntity, status: 'done', imported, error: null });
+      }
+
+      if (newImportSources.length) {
+        const nextSources = [...newImportSources, ...importSources];
+        setImportSources(nextSources);
+        saveImportSources(nextSources);
+      }
+
+      // Mark all imported sheets as imported
+      for (const { sheetName, state } of readySheets) {
+        updateSheetState(sheetName, { imported: true, included: false });
+      }
+
+      setImportResult({ imported: totalImported, skipped: totalSkipped, sheets: sheetResults });
+      setImporting(false);
+      setImportProgress({ current: null, status: 'idle', imported: 0, error: null });
+
+      if (totalImported > 0 && sheetResults.every(s => s.error === null)) {
+        void recordUsage(totalImported);
+        toast(`Imported ${totalImported} record(s) across ${sheetResults.length} sheet(s).`, 'success');
+        window.dispatchEvent(new Event('ledgerly:data-updated'));
+        navigate('/app');
+        setTimeout(() => window.dispatchEvent(new Event('ledgerly:data-updated')), 150);
+      } else if (totalImported > 0) {
+        // Partial success - show summary but stay on review step so user can see errors
+        toast(`Imported ${totalImported} record(s). Some sheets had errors. Check details above.`, 'success');
+        window.dispatchEvent(new Event('ledgerly:data-updated'));
+      } else if (sheetResults.some(s => s.error)) {
+        toast('Import failed for all sheets. Check the error details above.', 'error');
+      } else {
+        toast('No valid rows were imported. Check your mapping and data.', 'error');
+      }
+    } catch (err) {
+      console.error('[ledgerly][import] runBatchImport fatal error', { authUserId: user?.id, error: err });
+      const message = err instanceof Error ? err.message : 'Import failed.';
+      setImportError(message);
+      toast(message, 'error');
+      setImporting(false);
+      setImportProgress({ current: null, status: 'idle', imported: 0, error: message });
+    }
+  }
+
+  // Step 1: Upload UI
+  function renderUploadStep() {
+    return (
+      <section className="card" style={{ padding: 0 }}>
+        <div style={{ padding: 40, textAlign: 'center', background: '#fafbfc', borderRadius: 12, border: `2px dashed ${dragging ? '#2db47a' : '#d7deea'}` }}>
+          <div style={{ fontSize: 40, marginBottom: 12 }}>📥</div>
+          <h2 style={{ margin: '0 0 8px', fontSize: 20, fontWeight: 700, color: '#2d3748' }}>Upload your data</h2>
+          <p style={{ margin: '0 0 20px', fontSize: 14, color: '#718096' }}>Drag and drop a CSV, Excel (.xlsx, .xls), or JSON file. First row must be headers.</p>
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => fileInputRef.current?.click()}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') fileInputRef.current?.click(); }}
+            onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={onDrop}
+            style={{ border: `2px dashed ${dragging ? '#2db47a' : '#d7deea'}`, borderRadius: 10, padding: 24, textAlign: 'center', cursor: 'pointer', background: dragging ? '#f2fbf7' : '#fff', marginTop: 12 }}
+          >
+            <p style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>Drop a file here</p>
+            <p style={{ margin: '6px 0 0', fontSize: 12, color: '#718096' }}>or click to choose</p>
+            <p className="muted" style={{ margin: '8px 0 0', fontSize: 11 }}>Supported: CSV, Excel (.xlsx, .xls), JSON · Max 10 MB, 5,000 data rows</p>
+          </div>
+          <input ref={fileInputRef} type="file" accept={ACCEPT} style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleFile(f); e.target.value = ''; }} />
+          {fileName && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, justifyContent: 'center' }}>
+              <p className="muted" style={{ margin: 0, fontSize: 12 }}>Selected: <strong style={{ color: '#2d3748' }}>{fileName}</strong></p>
+              <button type="button" onClick={resetToUpload} style={{ fontSize: 11, padding: '4px 10px', background: '#e53e3e', color: '#fff', border: 'none', borderRadius: 4, cursor: 'pointer' }}>Change file</button>
+            </div>
+          )}
+          {fileError && <div style={{ marginTop: 12, color: '#e53e3e', fontSize: 12, fontWeight: 600 }}>{fileError}</div>}
+        </div>
+      </section>
+    );
+  }
+
+  // Step 2: Match Sheets & Columns
+  function renderMatchStep() {
+    return (
+      <>
+        <section className="card" style={{ padding: 24, marginBottom: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
+            {sheetNames.map(name => {
+              const state = sheetStates[name];
+              const isHelper = !state || !state.targetEntity || state.structuralWarning || state.headers.length === 0;
+              const isActive = activeSheet === name;
+              const isReady = state && state.mappingCompleteness?.isComplete && !state.structuralWarning && state.included;
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  aria-label={name}
+                  onClick={() => !isHelper && switchSheet(name)}
+                  disabled={!!isHelper}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '8px 12px',
+                    border: isActive ? '2px solid #2db47a' : '1px solid #e8ebf1',
+                    borderRadius: 8,
+                    background: isActive ? '#f2fbf7' : '#fff',
+                    cursor: isHelper ? 'not-allowed' : 'pointer',
+                    transition: 'all 0.15s',
+                    font: 'inherit',
+                    color: 'inherit',
+                  }}
+                >
+                  <span style={{ fontSize: 11, fontWeight: 700, color: isActive ? '#1e4d36' : (isHelper ? '#9aa4b2' : '#3d4852') }}>{name}</span>
+                  {state && state.headers.length > 0 && (
+                    <span style={{ fontSize: 10, color: '#9aa4b2' }}>{state.rows.length} row{state.rows.length !== 1 ? 's' : ''}</span>
+                  )}
+                  {state && state.headers.length > 0 && !state.structuralWarning && (
+                    <span style={{ fontSize: 9, fontWeight: 700, padding: '2px 6px', borderRadius: 4, background: isReady ? '#eef7f1' : '#fff5f5', color: isReady ? '#1e4d36' : '#c53030' }}>
+                      {isReady ? 'Ready' : 'Needs mapping'}
+                    </span>
+                  )}
+                  {isHelper && (
+                    <span style={{ fontSize: 9, color: '#9aa4b2' }}>skipped</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          {helperSheets.length > 0 && (
+            <div style={{ marginTop: 10, padding: 10, background: '#fafbfc', borderRadius: 6, border: '1px solid #e8ebf1', fontSize: 11, color: '#718096' }}>
+              {helperSheets.length} helper/unmapped sheet(s) skipped (e.g. {helperSheets.slice(0, 3).join(', ')})
+            </div>
+          )}
+        </section>
+
+        {activeSheet && activeSheetState && (
+          <section className="card" style={{ padding: 24, marginBottom: 16 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16, flexWrap: 'wrap', gap: 12 }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#2d3748' }}>Match columns — {activeSheet}</h3>
+                <p style={{ margin: '4px 0 0', fontSize: 12, color: '#718096' }}>{activeSheetState.rows.length} data row(s) · Detected as <strong>{ENTITY_OPTIONS.find(o => o.value === activeSheetState.targetEntity)?.label}</strong></p>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <label style={{ fontSize: 11, color: '#718096', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <input type="checkbox" checked={showUnmappedOnly} onChange={(e) => setShowUnmappedOnly(e.target.checked)} style={{ accentColor: '#2db47a' }} />
+                  Only show unmapped / required fields
+                </label>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12, border: '1px solid #e8ebf1', borderRadius: 8, overflow: 'hidden', background: '#fff' }}>
+              <div style={{ padding: '10px 12px', borderBottom: '1px solid #e8ebf1', fontWeight: 700, fontSize: 11, color: '#718096', textTransform: 'uppercase', letterSpacing: '0.5px', background: '#fafbfc' }}>Spreadsheet Column</div>
+              <div style={{ padding: '10px 12px', borderBottom: '1px solid #e8ebf1', fontWeight: 700, fontSize: 11, color: '#718096', textTransform: 'uppercase', letterSpacing: '0.5px', background: '#fafbfc' }}>Sample Values</div>
+              <div style={{ padding: '10px 12px', borderBottom: '1px solid #e8ebf1', fontWeight: 700, fontSize: 11, color: '#718096', textTransform: 'uppercase', letterSpacing: '0.5px', background: '#fafbfc' }}>Ledgerly Field</div>
+              {activeHeaders.map((header, ci) => {
+                const mapping = getMappingForSheet(activeSheet as string);
+                const mappedField = Object.entries(mapping).find(([, h]) => h === header)?.[0] || '';
+                const isRequired = requiredFields(activeSheetState.targetEntity).includes(mappedField);
+                const isMapped = !!mappedField;
+                const sampleValues = activeRows.slice(0, 3).map(r => r[ci] ?? '').filter(v => String(v).trim()).slice(0, 3);
+                const shouldShow = !showUnmappedOnly || !isMapped || isRequired;
+                if (!shouldShow) return null;
+                return (
+                  <div key={`col-${ci}`} style={{ display: 'contents', borderBottom: '1px solid #f1f3f6' }}>
+                    <div style={{ padding: '10px 12px', fontSize: 11, color: '#3d4852', fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{header || `Column ${ci + 1}`}</div>
+                    <div style={{ padding: '10px 12px', fontSize: 10, color: '#718096', background: sampleValues.length ? '#fafbfc' : '#fff' }}>
+                      {sampleValues.length > 0 ? sampleValues.map((v, si) => <span key={si} style={{ display: 'inline-block', padding: '2px 6px', marginRight: 4, background: '#eef7f1', color: '#1e4d36', borderRadius: 4, fontSize: 9, fontWeight: 600, whiteSpace: 'nowrap' }}>{v}</span>) : <span style={{ fontStyle: 'italic', color: '#c5cfdb' }}>(empty)</span>}
+                    </div>
+                    <div style={{ padding: '10px 12px', display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <select
+                        value={mappedField || ''}
+                        onChange={(e) => updateMapping(activeSheet, header, e.target.value || '')}
+                        style={{ padding: '7px 10px', fontSize: 11, border: '1px solid #d7deea', borderRadius: 6, background: '#fff', minWidth: 140, flex: 1 }}
+                      >
+                        <option value="">-- Skip column --</option>
+                        {entityFields[activeSheetState.targetEntity].map(field => {
+                          const fieldRequired = requiredFields(activeSheetState.targetEntity).includes(field);
+                          return (
+                            <option key={field} value={field}>
+                              {field.replace(/_/g, ' ')}{fieldRequired ? ' (required)' : ''}
+                            </option>
+                          );
+                        })}
+                      </select>
+                      {isRequired && <span style={{ fontSize: 9, fontWeight: 700, color: '#e53e3e', background: '#fff5f5', padding: '1px 5px', borderRadius: 4 }}>Required</span>}
+                      {isMapped && !isRequired && <span style={{ fontSize: 10, color: '#2db47a', fontWeight: 600 }}>Mapped</span>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {mappingError && (
+              <div style={{ marginTop: 10, padding: 8, background: '#fff5f5', border: '1px solid #e95f67', borderRadius: 6, fontSize: 11, color: '#c53030' }}>{mappingError}</div>
+            )}
+
+            <div style={{ marginTop: 16, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <label style={{ fontSize: 11, color: '#718096', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
+                <input type="checkbox" checked={skipDuplicates} onChange={(e) => setSkipDuplicates(e.target.checked)} style={{ accentColor: '#2db47a' }} />
+                Skip potential duplicates
+              </label>
+              <button
+                type="button"
+                disabled={!canProceedToReview || importing}
+                onClick={runBatchImport}
+                className="button button-primary"
+                style={{ fontWeight: 600 }}
+              >
+                {importing ? 'Importing…' : 'Continue to Review & Import'}
+              </button>
+            </div>
+          </section>
+        )}
+
+        {showRawPreview && activeSheet && activeSheetState && (
+          <section className="card" style={{ padding: 20, marginBottom: 16 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+              <h4 style={{ margin: 0, fontSize: 13, fontWeight: 700, color: '#2d3748' }}>Preview raw rows</h4>
+              <button type="button" onClick={() => setShowRawPreview(false)} style={{ fontSize: 11, padding: '4px 8px' }}>Hide</button>
+            </div>
+            <div style={{ border: '1px solid #e8ebf1', borderRadius: 6, overflow: 'hidden', fontSize: 11, maxHeight: 300, overflowY: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                <thead>
+                  <tr style={{ background: '#fafbfc' }}>
+                    {activeHeaders.map((h, i) => (<th key={i} style={{ padding: '6px 8px', textAlign: 'left', borderBottom: '1px solid #e8ebf1', fontSize: 10, color: '#718096' }}>{h || `Column ${i + 1}`}</th>))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {activeRows.slice(0, 10).map((row, ri) => (
+                    <tr key={ri} style={{ borderBottom: '1px solid #f1f3f6' }}>
+                      {row.map((cell, ci) => (<td key={ci} style={{ padding: '6px 8px', borderBottom: '1px solid #f1f3f6', fontSize: 10, color: '#3d4852' }}>{cell ?? ''}</td>))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+      </>
+    );
+  }
+
+  // Step 3: Review & Import
+  function renderReviewStep() {
+    const readySheets: Array<{ sheetName: string; targetEntity: EntityName; state: SheetState }> = [];
+    for (const entityType of IMPORT_SEQUENCE) {
+      for (const sheetName of readySheetNames) {
+        const state = sheetStates[sheetName];
+        if (state && state.targetEntity === entityType) {
+          readySheets.push({ sheetName, targetEntity: entityType, state });
+        }
+      }
+    }
+
+    return (
+      <section className="card" style={{ padding: 24 }}>
+        <h2 style={{ margin: '0 0 12px', fontSize: 18, fontWeight: 700, color: '#2d3748' }}>Review & Import</h2>
+        <p style={{ margin: '0 0 20px', fontSize: 13, color: '#718096' }}>Sheets will be imported in dependency order: Clients → Orders → Invoices → Expenses.</p>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 20 }}>
+          {readySheets.map(({ sheetName, targetEntity, state }) => {
+            const dataRows = state.rows.filter((row) => row.some((cell) => String(cell || '').trim()));
+            const sheetResult = importResult?.sheets.find(s => s.sheetName === sheetName && s.targetEntity === targetEntity);
+            const isCurrent = importProgress?.current === targetEntity;
+            const isDone = importProgress?.status === 'done' && importProgress?.current === targetEntity;
+            const progressPct = isDone ? 100 : (isCurrent ? 50 : 0);
+            return (
+              <div key={sheetName} style={{ border: '1px solid #e8ebf1', borderRadius: 8, padding: 14, background: '#fff' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: '#2d3748' }}>{sheetName}</span>
+                    <span style={{ fontSize: 10, padding: '2px 6px', borderRadius: 4, background: '#eef7f1', color: '#1e4d36', fontWeight: 700 }}>{ENTITY_OPTIONS.find(o => o.value === targetEntity)?.label}</span>
+                  </div>
+                  {sheetResult?.error && (
+                    <span style={{ fontSize: 10, padding: '2px 6px', borderRadius: 4, background: '#fff5f5', color: '#c53030', fontWeight: 700 }}>Error</span>
+                  )}
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, fontSize: 11, color: '#718096', marginBottom: 8 }}>
+                  <div><div style={{ fontWeight: 700, color: '#2d3748' }}>{dataRows.length}</div>rows</div>
+                  <div><div style={{ fontWeight: 700, color: '#2d3748' }}>{sheetResult?.imported ?? 0}</div>imported</div>
+                  <div><div style={{ fontWeight: 700, color: '#2d3748' }}>{sheetResult?.skipped ?? 0}</div>skipped</div>
+                  <div><div style={{ fontWeight: 700, color: sheetResult?.error ? '#c53030' : '#2db47a' }}>{sheetResult?.error ? 'Failed' : (sheetResult ? 'Ready' : 'Pending')}</div>status</div>
+                </div>
+                {sheetResult?.error && (
+                  <div style={{ padding: 8, background: '#fff5f5', border: '1px solid #e95f67', borderRadius: 6, fontSize: 11, color: '#c53030', marginBottom: 8 }}>{sheetResult.error}</div>
+                )}
+                {!sheetResult && (
+                  <div style={{ height: 6, background: '#e8ebf1', borderRadius: 3, overflow: 'hidden' }}>
+                    <div style={{ height: '100%', background: isCurrent ? '#2db47a' : '#c5cfdb', width: isDone ? '100%' : isCurrent ? '50%' : '0%', transition: 'width 0.3s' }} />
+                  </div>
+                )}
+                {sheetResult && !sheetResult.error && (
+                  <div style={{ height: 6, background: '#eef7f1', borderRadius: 3, overflow: 'hidden' }}>
+                    <div style={{ height: '100%', background: '#2db47a', width: '100%' }} />
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {importError && (
+          <div style={{ marginBottom: 16, padding: 10, background: '#fff5f5', border: '1px solid #e95f67', borderRadius: 6, fontSize: 12, color: '#c53030' }}>{importError}</div>
+        )}
+
+        <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+          <button type="button" onClick={() => setImportStep('match')} className="button button-ghost" disabled={importing}>Back to mapping</button>
+          {importing && (
+            <button type="button" className="button button-primary" disabled style={{ fontWeight: 600 }}>Importing…</button>
+          )}
+          {!importing && importResult && (
+            <button type="button" className="button button-primary" onClick={resetToUpload} style={{ fontWeight: 600 }}>Import another file</button>
+          )}
+        </div>
+      </section>
+    );
+  }
+
+  // Stepper
+  const stepLabels: Record<string, string> = { upload: '1. Upload', match: '2. Match Sheets & Columns', review: '3. Review & Import', done: 'Done' };
+  const stepOrder: ('upload' | 'match' | 'review' | 'done')[] = ['upload', 'match', 'review', 'done'];
+  const currentStepIndex = stepOrder.indexOf(importStep);
 
   return (
     <main className="page-wrap">
@@ -1499,564 +1508,169 @@ export function GoogleSheetsPage() {
         </div>
       </div>
 
-      <section className="card" style={{ padding: 20, marginBottom: 18 }}>
-        <h3 style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 600, color: '#2d3748' }}>Import from file</h3>
-        <p style={{ margin: '0 0 14px', fontSize: 12, color: '#718096' }}>Drag and drop a CSV, Excel, or JSON file (max 10 MB, 5,000 data rows). First row must be headers. Excel workbooks can contain multiple sheets.</p>
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => fileInputRef.current?.click()}
-          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') fileInputRef.current?.click(); }}
-          onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={onDrop}
-          style={{ border: `2px dashed ${dragging ? '#2db47a' : '#d7deea'}`, borderRadius: 10, padding: 18, textAlign: 'center', cursor: 'pointer', background: dragging ? '#f2fbf7' : '#fafbfc' }}
-        >
-          <p style={{ margin: 0, fontSize: 13 }}><strong>Drop a file here</strong> or click to choose</p>
-          <p className="muted" style={{ margin: '6px 0 0', fontSize: 11 }}>Supported: CSV, Excel (.xlsx, .xls), JSON</p>
-          {fileName && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
-              <p className="muted" style={{ margin: 0, fontSize: 11 }}>Selected: {fileName}</p>
-              {isMultiSheet && (
-                <button
-                  type="button"
-                  className="button button-ghost"
-                  onClick={clearWorkbook}
-                  style={{ fontSize: 11, padding: '4px 8px' }}
-                >
-                  Clear file
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-        <input ref={fileInputRef} type="file" accept={ACCEPT} style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleFile(f); e.target.value = ''; }} />
-        {sheetNames.length > 1 && workbook && fileFormat && (fileFormat === 'xlsx' || fileFormat === 'xls') && (
-          <div style={{ marginTop: 14 }}>
-            <h4 style={{ margin: '0 0 10px', fontSize: 12, fontWeight: 600, color: '#2d3748' }}>Workbook sheets</h4>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-              {sheetNames.map((name) => {
-                const state = sheetStates[name];
-                const isReady = state && state.mappingCompleteness?.isComplete && !state.structuralWarning && state.included;
-                const rowCount = state?.rows?.length || 0;
-                return (
-                  <div
-                    key={name}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      padding: '8px 10px',
-                      border: selectedSheet === name ? '2px solid #2db47a' : '1px solid #e8ebf1',
-                      borderRadius: 8,
-                      background: selectedSheet === name ? '#f2fbf7' : '#fff',
-                      transition: 'all 0.15s',
-                      minWidth: 0,
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={state?.included !== false}
-                      onChange={(e) => {
-                        if (state) updateSheetState(name, { included: e.target.checked });
-                      }}
-                      disabled={fileLoading || !state?.headers?.length}
-                      style={{ accentColor: '#2db47a', width: 16, height: 16, flexShrink: 0 }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => switchSheet(name)}
-                      disabled={fileLoading}
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        textAlign: 'left',
-                        background: 'none',
-                        border: 'none',
-                        padding: 0,
-                        fontSize: 11,
-                        fontWeight: selectedSheet === name ? 600 : 400,
-                        color: selectedSheet === name ? '#1e4d36' : '#3d4852',
-                        cursor: fileLoading ? 'not-allowed' : 'pointer',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
-                    >
-                      {name}
-                    </button>
-                    <span style={{ fontSize: 10, color: '#9aa4b2', whiteSpace: 'nowrap' }}>{rowCount} row{rowCount !== 1 ? 's' : ''}</span>
-                    {state?.structuralWarning && (
-                      <span style={{ fontSize: 9, color: '#f59e0b', background: '#fffbf0', padding: '2px 6px', borderRadius: 4 }}>Summary</span>
-                    )}
-                    {state?.headers?.length && !state?.structuralWarning && (
-                      <span style={{ fontSize: 9, fontWeight: 600, padding: '2px 6px', borderRadius: 4, background: state.targetEntity ? '#eef7f1' : '#f0edff', color: state.targetEntity ? '#1e4d36' : '#5b3bd6' }}>
-                        {state.targetEntity ? ENTITY_OPTIONS.find(o => o.value === state.targetEntity)?.label || state.targetEntity : '—'}
-                      </span>
-                    )}
-                    {state?.headers?.length && !state?.structuralWarning && (
-                      <span style={{ fontSize: 9, fontWeight: 600, padding: '2px 6px', borderRadius: 4, background: isReady ? '#f2fbf7' : '#fff5f5', color: isReady ? '#1e4d36' : '#c53030' }}>
-                        {isReady ? 'Ready' : 'Needs mapping'}
-                      </span>
-                    )}
-                    {state?.imported && (
-                      <span style={{ fontSize: 9, fontWeight: 600, padding: '2px 6px', borderRadius: 4, background: '#f2fbf7', color: '#1e4d36' }}>
-                        Imported ✓
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-        {fileError && <div className="notice" style={{ marginTop: 12, borderColor: '#e95f67' }}>{fileError}</div>}
-        {structuralWarning && <div className="notice" style={{ marginTop: 12, borderColor: '#f59e0b' }}>{structuralWarning}</div>}
-      </section>
-
-      <section className="card" style={{ padding: 20, marginBottom: 18 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>
-          <div>
-            <h3 style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 600, color: '#2d3748' }}>Google Sheets</h3>
-            <p style={{ margin: '0 0 14px', fontSize: 12, color: '#718096' }}>Connect a Google Sheet and import multiple tabs into Clients, Invoices, Expenses, or Orders in one sync.</p>
-          </div>
-        </div>
-
-        {!googleConnection && (
-          <div style={{ padding: '28px 16px', textAlign: 'center', background: '#fafbfc', borderRadius: 10, border: '1px dashed #e8ebf1' }}>
-            <div style={{ fontSize: 28, marginBottom: 8 }}>📊</div>
-            <p style={{ margin: '0 0 6px', fontSize: 14, fontWeight: 500, color: '#3d4852' }}>Google Sheets not connected</p>
-            <p style={{ margin: '0 0 16px', fontSize: 12, color: '#718096' }}>Connect your Google account to import data directly from a Google Sheet.</p>
-            {googleError && <div style={{ marginBottom: 12, color: '#e53e3e', fontSize: 11 }}>{googleError}</div>}
-            <button
-              type="button"
-              className="button button-primary"
-              onClick={connectGoogle}
-              disabled={googleLoading}
-              style={{ fontWeight: 600 }}
-            >
-              {googleLoading ? 'Connecting…' : 'Connect Google Sheets'}
-            </button>
-          </div>
-        )}
-
-        {googleConnection && (
-          <>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
-              <div style={{ fontSize: 11, color: '#718096' }}>
-                Connected: <strong>{googleConnection.spreadsheet_name || googleConnection.spreadsheet_id}</strong>
-              </div>
-              <button
-                type="button"
-                className="button button-ghost"
-                onClick={handleDisconnectGoogle}
-                style={{ fontSize: 11, fontWeight: 500, color: '#e53e3e' }}
-              >
-                Disconnect
-              </button>
-            </div>
-
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 14, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="button button-secondary"
-                onClick={loadGoogleTabs}
-                disabled={googleLoading || !googleConnection.spreadsheet_id}
-                style={{ fontWeight: 600 }}
-              >
-                {googleLoading ? 'Loading tabs…' : 'Load Tabs'}
-              </button>
-              {googleError && <span style={{ fontSize: 11, color: '#e53e3e' }}>{googleError}</span>}
-            </div>
-
-            {googleTabs.length > 0 && (
-              <>
-                <div style={{ marginBottom: 10, fontSize: 12, fontWeight: 600, color: '#2d3748' }}>Tabs & entity mapping</div>
-                <div style={{ border: '1px solid #e8ebf1', borderRadius: 8, overflow: 'hidden' }}>
-                  {googleTabs.map((tab) => {
-                    const state = googleTabStates[tab.sheetName];
-                    const target = state?.targetEntity || tab.detectedEntity;
-                    const isReady = true;
-                    return (
-                      <div
-                        key={tab.sheetName}
-                        style={{
-                          borderBottom: '1px solid #e8ebf1',
-                          padding: '10px 14px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 10,
-                          flexWrap: 'wrap',
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={state?.included !== false}
-                          onChange={() => toggleGoogleTabIncluded(tab.sheetName)}
-                          disabled={!state?.headers?.length}
-                          style={{ accentColor: '#2db47a', width: 16, height: 16, flexShrink: 0 }}
-                        />
-                        <div style={{ minWidth: 150, flex: 1, fontSize: 11, fontWeight: 600, color: '#2d3748' }}>
-                          {tab.sheetName}
-                          {state?.detectedEntity && state.detectedEntity !== target && (
-                            <span style={{ fontSize: 9, color: '#5b3bd6', background: '#f0edff', padding: '1px 6px', borderRadius: 4, marginLeft: 6 }}>{`detected: ${state.detectedEntity}`}</span>
-                          )}
-                          <div style={{ fontSize: 10, color: '#9aa4b2', marginTop: 2 }}>{tab.headers.length} column(s) · {state?.headers?.length || 0} mapped</div>
-                        </div>
-                        <select
-                          value={target}
-                          onChange={(e) => updateGoogleTabTarget(tab.sheetName, e.target.value as EntityName | 'skip')}
-                          disabled={!state?.headers?.length}
-                          style={{ padding: '6px 8px', fontSize: 10, minWidth: 140 }}
-                        >
-                          <option value="skip">Skip</option>
-                          {ENTITY_OPTIONS.map((o) => (
-                            <option key={o.value} value={o.value}>{o.label}</option>
-                          ))}
-                        </select>
-                        {state?.headers?.length && state?.targetEntity !== 'skip' && (
-                          <button
-                            type="button"
-                            onClick={() => void previewGoogleSheetTab(tab.sheetName)}
-                            disabled={googleLoading}
-                            style={{ padding: '6px 10px', fontSize: 10, fontWeight: 500, background: '#f0edff', color: '#5b3bd6', border: '1px solid #dcd5f7', borderRadius: 6 }}
-                          >
-                            Preview
-                          </button>
-                        )}
-                        <span style={{ fontSize: 10, color: state?.included && state?.targetEntity !== 'skip' ? '#1e4d36' : '#9aa4b2', fontWeight: 600 }}>
-                          {state?.included && state?.targetEntity !== 'skip' ? 'Included' : 'Excluded'}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {Object.values(googleTabStates).some((s) => s.included && s.targetEntity !== 'skip') && (
-                  <div style={{ marginTop: 14, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="button button-primary"
-                      onClick={syncGoogleSheets}
-                      disabled={googleSyncing}
-                      style={{ fontWeight: 600 }}
-                    >
-                      {googleSyncing ? 'Syncing…' : 'Import All Selected Tabs'}
-                    </button>
-                    {googleSyncResult && (
-                      <div style={{ fontSize: 11, color: '#2d3748', fontWeight: 600 }}>
-                        {googleSyncResult.totalImported} row(s) imported across {googleSyncResult.results.length} tab(s)
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {googleSyncResult && googleSyncResult.results.length > 0 && (
-                  <div style={{ marginTop: 12, border: '1px solid #e8ebf1', borderRadius: 8, overflow: 'hidden' }}>
-                    <div style={{ padding: '10px 14px', borderBottom: '1px solid #e8ebf1', fontSize: 12, fontWeight: 600, color: '#2d3748' }}>Sync results</div>
-                    <div style={{ padding: '10px 14px', display: 'grid', gap: 8 }}>
-                      {googleSyncResult.results.map((r) => (
-                        <div key={r.sheetName} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#556274' }}>
-                          <div>{r.sheetName} → {r.targetEntity}</div>
-                          <div>{r.imported} imported · {r.skipped} skipped</div>
-                        </div>
-                      ))}
+      {importStep !== 'done' && (
+        <div style={{ padding: '0 20px 16px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 20 }}>
+            {stepOrder.map((step, i) => {
+              const isDone = i < currentStepIndex;
+              const isActive = i === currentStepIndex;
+              return (
+                <div key={step} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {i > 0 && <span style={{ fontSize: 11, color: '#c5cfdb' }}>/</span>}
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                    <div style={{
+                      width: 28, height: 28, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      fontSize: 11, fontWeight: 700,
+                      background: isDone ? '#2db47a' : (isActive ? '#2db47a' : '#e8ebf1'),
+                      color: isDone || isActive ? '#fff' : '#9aa4b2',
+                    }}>
+                      {isDone ? '✓' : i + 1}
                     </div>
+                    <div style={{ fontSize: 10, fontWeight: 600, color: isActive ? '#1e4d36' : (isDone ? '#2db47a' : '#9aa4b2'), marginTop: 4, whiteSpace: 'nowrap' }}>{stepLabels[step]}</div>
                   </div>
-                )}
-              </>
-            )}
-          </>
-        )}
-      </section>
-
-      <section className="card" style={{ padding: 20, marginBottom: 18 }}>
-        <h3 style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 600, color: '#2d3748' }}>Starter templates</h3>
-        <p style={{ margin: '0 0 14px', fontSize: 12, color: '#718096' }}>Download a ready-to-use CSV template with headers and sample data for each entity type.</p>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {ENTITY_OPTIONS.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              className="button button-secondary"
-              onClick={() => downloadTemplate(option.value)}
-              style={{ fontSize: 12 }}
-            >
-              Download {option.label} template
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {(fileLoading || (headers && headers.length > 0)) && (
-        <section className="card" style={{ padding: 20, marginTop: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 16 }}>
-            <div>
-              <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600, color: '#2d3748' }}>Preview & map</h3>
-              <p style={{ margin: '4px 0 0', fontSize: 12, color: '#718096' }}>{activeLabel}</p>
-            </div>
-            <span style={{ fontSize: 11, color: '#9aa4b2' }}>{headers ? `${rows.length} data row(s) available` : ''}</span>
+                </div>
+              );
+            })}
           </div>
+        </div>
+      )}
 
-          {fileLoading ? (
-            <p>Loading file…</p>
-          ) : !headers || !headers.length ? (
-            <div style={{ padding: '32px 16px', textAlign: 'center', background: '#fafbfc', borderRadius: 10, border: '1px dashed #e8ebf1' }}>
-              <div style={{ fontSize: 28, marginBottom: 8 }}>📄</div>
-              <p style={{ margin: '0 0 6px', fontSize: 14, fontWeight: 500, color: '#3d4852' }}>No data to preview</p>
-              <p style={{ margin: 0, fontSize: 12, color: '#718096' }}>This file appears empty or has no header row. Add column headers to the first row and try again.</p>
-            </div>
-          ) : (
-            <div>
-              <p style={{ margin: '0 0 14px', fontSize: 12, color: '#718096' }}>
-                Showing a preview of the first {previewRows.length} row(s). Map your columns, then import.
-              </p>
-              <div className="table-scroll" style={{ border: '1px solid #e8ebf1', borderRadius: 8, overflow: 'hidden' }}>
-                <table style={{ margin: 0 }}>
-                  <thead>
-                    <tr>{headers.map((h, i) => (<th key={`${h}-${i}`}>{h || `Column ${i + 1}`}</th>))}</tr>
-                  </thead>
-                  <tbody>
-                    {previewRows.map((row, ri) => (
-                      <tr key={`r-${ri}`}>{headers.map((_, ci) => (<td key={`c-${ri}-${ci}`}>{row[ci] ?? ''}</td>))}</tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+      {importStep === 'upload' && renderUploadStep()}
 
-              <div style={{ marginTop: 18 }}>
-                <h3 style={{ margin: '0 0 10px', fontSize: 14, fontWeight: 600, color: '#2d3748' }}>Map columns to Ledgerly fields</h3>
-                <p style={{ margin: '0 0 14px', fontSize: 12, color: '#718096' }}>Review the suggested matches and adjust as needed. Required fields are marked.</p>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12 }}>
-                  {ENTITY_OPTIONS.map((option) => {
-                    const completeness = importTarget === option.value ? mappingComplete : getMappingCompleteness(option.value, headers || [], mapping);
-                    const isActive = importTarget === option.value;
-return (
-                        <div
-                          key={option.value}
-                          style={{
-                            border: isActive ? '2px solid #2db47a' : '1px solid #e8ebf1',
-                            borderRadius: 10,
-                            padding: '12px 14px',
-                            background: isActive ? '#f2fbf7' : '#fff',
-                            transition: 'border-color 0.15s, box-shadow 0.15s, background 0.15s',
-                            boxShadow: isActive ? '0 0 0 3px rgba(45, 180, 122, 0.1)' : 'none',
-                            minWidth: 0,
-                          }}
-                        >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                          <label style={{ fontSize: 12, fontWeight: 600, color: isActive ? '#1e4d36' : '#3d4852' }}>{option.label}</label>
-                          <input
-                            type="radio"
-                            name="import-target"
-                            checked={isActive}
-                            onChange={() => { 
-                              setImportTarget(option.value); 
-                              setMapping({}); 
-                              setImportResult(null); 
-                              setImportError(null);
-                              // Update sheet state
-                              if (selectedSheet && workbook) {
-                                updateSheetState(selectedSheet, { 
-                                  targetEntity: option.value, 
-                                  mapping: {} 
-                                });
-                              }
-                            }}
-                            style={{ accentColor: '#2db47a' }}
-                          />
-                        </div>
-                        {entityFields[option.value].map((field) => {
-                          const required = requiredFields(option.value).includes(field);
-                          const mappedHeader = mapping[field];
-                          const isMapped = mappedHeader && (headers || []).includes(mappedHeader);
-                          return (
-                            <div key={field} style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
-                              <span style={{ fontSize: 11, color: '#677487', flex: '0 0 auto', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 4 }}>
-                                {field.replace(/_/g, ' ')}
-                                {required && <span style={{ fontSize: 9, fontWeight: 700, color: '#e53e3e', background: '#fff5f5', padding: '1px 5px', borderRadius: 4 }}>Required</span>}
-                              </span>
-                              <select
-                                className="form-select"
-                                style={{ padding: '7px 10px', fontSize: 11, minWidth: 140, flex: 1, textOverflow: 'ellipsis', whiteSpace: 'nowrap', overflow: 'hidden' }}
-                                value={mapping[field] || ''}
-                                onChange={(e) => updateMapping(field, e.target.value)}
-                                disabled={importTarget !== option.value}
-                              >
-                                <option value="">— Not mapped —</option>
-                                {(headers || []).map((h, i) => (
-                                  <option key={`${h}-${i}`} value={h}>{h || `Column ${i + 1}`}</option>
-                                ))}
-                              </select>
-                              {isMapped && <span style={{ fontSize: 10, color: '#2db47a', fontWeight: 600 }}>Mapped</span>}
-                            </div>
-                          );
-                        })}
-                        {completeness && (
-                          <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid #e8ebf1', display: 'flex', alignItems: 'center', gap: 8, fontSize: 11 }}>
-                            <span style={{ color: completeness.isComplete ? '#2db47a' : '#e53e3e', fontWeight: 600 }}>
-                              {completeness.isComplete ? '✓ Ready to import' : `${completeness.required}/${completeness.requiredTotal} required fields mapped`}
-                            </span>
-                            <span style={{ color: '#9aa4b2' }}>{completeness.mapped}/{completeness.total} fields matched</span>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-                <div style={{ marginTop: 16, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                  {isMultiSheet && readySheetsCount > 0 ? (
-                    <button className="button button-primary" onClick={confirmImportAll} disabled={importing || readySheetsCount === 0} style={{ fontWeight: 600 }}>
-                      Import All Ready Sheets ({readySheetsCount})
-                    </button>
-                  ) : (
-                    <button className="button button-primary" onClick={startImport} disabled={importing || !!structuralWarning || !mappingComplete?.isComplete} style={{ fontWeight: 600 }}>Import Data</button>
-                  )}
-                  <button className="button button-ghost" onClick={resetMapping}>Reset mapping</button>
-                  {mappingError && <span style={{ fontSize: 11, color: '#e53e3e', background: '#fff5f5', padding: '4px 8px', borderRadius: 6 }}>{mappingError}</span>}
-                  {headers && rows.length > 0 && (
-                    <div style={{ width: '100%', marginTop: 8 }}>
-                      <p style={{ margin: 0, fontSize: 11, color: '#718096' }}>
-                        {Math.max(rows.length - duplicateCount, 0)} new row(s) and {duplicateCount} potential duplicate(s) detected.
-                      </p>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 6, fontSize: 11, color: '#556274' }}>
-                        <input type="checkbox" checked={skipDuplicates} onChange={(e) => setSkipDuplicates(e.target.checked)} />
-                        Skip potential duplicates
-                      </label>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
+      {importStep === 'match' && renderMatchStep()}
+
+      {importStep === 'review' && renderReviewStep()}
+
+      {importStep === 'done' && (
+        <section className="card" style={{ padding: 40, textAlign: 'center' }}>
+          <div style={{ fontSize: 48, marginBottom: 16 }}>🎉</div>
+          <h2 style={{ margin: '0 0 8px', fontSize: 22, fontWeight: 700, color: '#2d3748' }}>Import complete</h2>
+          {importResult && (
+            <p style={{ margin: '0 0 20px', fontSize: 14, color: '#718096' }}>
+              Imported <strong>{importResult.imported}</strong> record(s) across {importResult.sheets.filter(s => s.error === null).length} sheet(s).
+              {importResult.skipped > 0 && <span style={{ color: '#c5cfdb' }}> ({importResult.skipped} skipped)</span>}
+            </p>
           )}
+          <button type="button" onClick={() => navigate('/app')} className="button button-primary" style={{ fontWeight: 600, padding: '10px 24px' }}>View Dashboard</button>
+          <button type="button" onClick={resetToUpload} style={{ marginLeft: 10, fontSize: 12, color: '#718096', background: 'none', border: 'none', cursor: 'pointer' }}>Import another file</button>
         </section>
       )}
 
-      {importResult && (
-        <div className="notice" style={{ marginTop: 18, borderColor: '#2db47a' }}>
-          Import complete: <strong>{importResult.imported}</strong> row(s) imported{typeof importResult.skipped === 'number' ? <> and <strong>{importResult.skipped}</strong> row(s) skipped</> : ''}.
-        </div>
-      )}
-      {singleImportSuccess && (
-        <div className="notice" style={{ marginTop: 18, borderColor: '#2db47a', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
-          <div>
-            <strong>Imported {singleImportSuccess.imported} row(s)</strong> from {singleImportSuccess.sheetName}.
-            {singleImportSuccess.remainingTabs.length > 0 && (
-              <> <br /> Remaining tabs: {singleImportSuccess.remainingTabs.join(', ')} — ready to import.</>
-            )}
-          </div>
-          <button
-            type="button"
-            className="button button-primary"
-            onClick={() => navigate('/app')}
-            style={{ fontSize: 12, fontWeight: 600 }}
-          >
-            View Dashboard →
-          </button>
-        </div>
-      )}
-      {importError && <div className="notice" style={{ marginTop: 18, borderColor: '#e95f67' }}>{importError}</div>}
-
-      <section className="card" style={{ padding: 20, marginTop: 18 }}>
-        <h3 style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 600, color: '#2d3748' }}>Imported spreadsheets</h3>
-        <p style={{ margin: '0 0 14px', fontSize: 12, color: '#718096' }}>Review, re-activate, or remove past import batches.</p>
-        {importSources.length === 0 ? (
-          <div style={{ padding: '28px 16px', textAlign: 'center', background: '#fafbfc', borderRadius: 10, border: '1px dashed #e8ebf1' }}>
-            <div style={{ fontSize: 28, marginBottom: 8 }}>📥</div>
-            <p style={{ margin: '0 0 6px', fontSize: 14, fontWeight: 500, color: '#3d4852' }}>No import batches yet</p>
-            <p style={{ margin: 0, fontSize: 12, color: '#718096' }}>Upload a file and import your first batch of data to see it here.</p>
-          </div>
-        ) : (
-          <div style={{ marginTop: 12, display: 'grid', gap: 10 }}>
-            {importSources.map((source) => (
-              <div key={source.batchId} style={{ border: '1px solid #e8ebf1', borderRadius: 10, padding: 14, display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', background: source.status === 'declined' ? '#fffaf5' : '#fff' }}>
-                <div style={{ minWidth: 0 }}>
-                  <strong style={{ fontSize: 13, color: '#2d3748' }}>{source.fileName} — {source.sheetName}</strong>
-                  <p style={{ margin: '4px 0 0', fontSize: 11, color: '#718096' }}>{source.targetEntity} · {source.rowCount} row(s) · {new Date(source.importedAt).toLocaleString()}</p>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <span style={{ fontSize: 10, fontWeight: 600, padding: '4px 8px', borderRadius: 999, background: source.status === 'active' ? '#f2fbf7' : '#fff5f5', color: source.status === 'active' ? '#1e4d36' : '#c53030' }}>
-                    {source.status === 'active' ? 'Active' : 'Declined'}
-                  </span>
-                  <button className="button button-ghost" onClick={() => toggleDecline(source)} style={{ fontSize: 11, fontWeight: 500 }}>{source.status === 'active' ? 'Decline' : 'Reactivate'}</button>
-                  <button className="button button-ghost" onClick={() => void removeImport(source)} style={{ fontSize: 11, fontWeight: 500, color: '#e53e3e' }}>Remove</button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {showImportConfirm && (
-        <div className="modal-backdrop">
-          <div className="modal" role="dialog" aria-labelledby="import-confirm-title" style={{ maxWidth: 560 }}>
-            <div className="modal-header">
+      {/* Google Sheets section (shown on Step 1 only) */}
+      {importStep === 'upload' && (
+        <>
+          <section className="card" style={{ padding: 20, marginTop: 20, marginBottom: 18 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>
               <div>
-                <h3 id="import-confirm-title" style={{ margin: 0, fontSize: 16, fontWeight: 600, color: '#2d3748' }}>Confirm import</h3>
-                <p style={{ margin: '6px 0 0', fontSize: 12, color: '#718096' }}>This will add data to your Ledgerly workspace.</p>
+                <h3 style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 600, color: '#2d3748' }}>Google Sheets</h3>
+                <p style={{ margin: '0 0 14px', fontSize: 12, color: '#718096' }}>Connect a Google Sheet and import multiple tabs into Clients, Invoices, Expenses, or Orders in one sync.</p>
               </div>
-              <button className="icon-button" onClick={cancelImport} aria-label="Close" disabled={importing}>&times;</button>
             </div>
-            <div className="modal-body" style={{ maxHeight: 400, overflow: 'auto' }}>
-              <p style={{ margin: 0, fontSize: 12, lineHeight: 1.6, color: '#556274' }}>
-                Import <strong>{activeLabel}</strong> into <strong>{ENTITY_OPTIONS.find((o) => o.value === importTarget)?.label}</strong>.
-              </p>
-              <p style={{ margin: '10px 0 0', fontSize: 11, color: '#718096' }}>
-                Rows that do not match the required columns will be skipped. On success you will be redirected to the dashboard.
-              </p>
-              {hygieneSummary && (
-                <div style={{ marginTop: 16, padding: 12, background: '#fafbfc', borderRadius: 8, border: '1px solid #e8ebf1' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                    <span style={{ fontSize: 12, fontWeight: 600, color: '#2d3748' }}>Pre-import hygiene check</span>
-                    <button
-                      type="button"
-                      className="button button-ghost"
-                      style={{ fontSize: 11, padding: '4px 8px' }}
-                      onClick={() => setShowHygieneDetails(!showHygieneDetails)}
-                    >
-                      {showHygieneDetails ? 'Hide details' : 'Show details'}
-                    </button>
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, marginBottom: 8 }}>
-                    <HygieneStat label="Blank required" value={hygieneSummary.warnings.blankRequired} color="#e53e3e" />
-                    <HygieneStat label="Invalid dates" value={hygieneSummary.warnings.invalidDates} color="#f59e0b" />
-                    <HygieneStat label="Invalid amounts" value={hygieneSummary.warnings.invalidAmounts} color="#c53030" />
-                    <HygieneStat label="Duplicates" value={hygieneSummary.warnings.duplicates} color="#718096" />
-                  </div>
-                  <p style={{ margin: '4px 0 0', fontSize: 11, color: '#718096' }}>
-                    {hygieneSummary.rowsWithWarnings} of {hygieneSummary.totalRows} row(s) have warnings. Clean rows will import normally.
-                  </p>
-                  {showHygieneDetails && hygieneSummary.details.length > 0 && (
-                    <div style={{ marginTop: 12, maxHeight: 200, overflow: 'auto' }}>
-                      {hygieneSummary.details.slice(0, 50).map((d, i) => (
-                        <div key={i} style={{ fontSize: 11, color: '#556274', padding: '6px 8px', background: '#fff', border: '1px solid #e8ebf1', borderRadius: 6, marginBottom: 6 }}>
-                          <strong>Row {d.rowIndex + 1}:</strong> {d.issues.join(', ')}
-                        </div>
-                      ))}
-                      {hygieneSummary.details.length > 50 && (
-                        <p style={{ margin: '8px 0 0', fontSize: 11, color: '#9aa4b2' }}>…and {hygieneSummary.details.length - 50} more rows with warnings</p>
-                      )}
-                    </div>
-                  )}
+            {!googleConnection && (
+              <div style={{ padding: '28px 16px', textAlign: 'center', background: '#fafbfc', borderRadius: 10, border: '1px dashed #e8ebf1' }}>
+                <div style={{ fontSize: 28, marginBottom: 8 }}>📊</div>
+                <p style={{ margin: '0 0 6px', fontSize: 14, fontWeight: 500, color: '#3d4852' }}>Google Sheets not connected</p>
+                <p style={{ margin: '0 0 16px', fontSize: 12, color: '#718096' }}>Connect your Google account to import data directly from a Google Sheet.</p>
+                {googleError && <div style={{ marginBottom: 12, color: '#e53e3e', fontSize: 11 }}>{googleError}</div>}
+                <button type="button" className="button button-primary" onClick={connectGoogle} disabled={googleLoading} style={{ fontWeight: 600 }}>
+                  {googleLoading ? 'Connecting…' : 'Connect Google Sheets'}
+                </button>
+              </div>
+            )}
+            {googleConnection && (
+              <>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
+                  <div style={{ fontSize: 11, color: '#718096' }}>Connected: <strong>{googleConnection.spreadsheet_name || googleConnection.spreadsheet_id}</strong></div>
+                  <button type="button" className="button button-ghost" onClick={handleDisconnectGoogle} style={{ fontSize: 11, fontWeight: 500, color: '#e53e3e' }}>Disconnect</button>
                 </div>
-              )}
+                <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 14, flexWrap: 'wrap' }}>
+                  <button type="button" className="button button-secondary" onClick={loadGoogleTabs} disabled={googleLoading || !googleConnection.spreadsheet_id} style={{ fontWeight: 600 }}>
+                    {googleLoading ? 'Loading tabs…' : 'Load Tabs'}
+                  </button>
+                  {googleError && <span style={{ fontSize: 11, color: '#e53e3e' }}>{googleError}</span>}
+                </div>
+                {googleTabs.length > 0 && (
+                  <>
+                    <div style={{ marginBottom: 10, fontSize: 12, fontWeight: 600, color: '#2d3748' }}>Tabs & entity mapping</div>
+                    <div style={{ border: '1px solid #e8ebf1', borderRadius: 8, overflow: 'hidden' }}>
+                      {googleTabs.map((tab) => {
+                        const state = googleTabStates[tab.sheetName];
+                        const target = state?.targetEntity || tab.detectedEntity;
+                        return (
+                          <div key={tab.sheetName} style={{ borderBottom: '1px solid #e8ebf1', padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                            <input type="checkbox" checked={state?.included !== false} onChange={() => toggleGoogleTabIncluded(tab.sheetName)} disabled={!state?.headers?.length} style={{ accentColor: '#2db47a', width: 16, height: 16, flexShrink: 0 }} />
+                            <div style={{ minWidth: 150, flex: 1, fontSize: 11, fontWeight: 600, color: '#2d3748' }}>{tab.sheetName}</div>
+                            <select value={target} onChange={(e) => updateGoogleTabTarget(tab.sheetName, e.target.value as EntityName | 'skip')} disabled={!state?.headers?.length} style={{ padding: '6px 8px', fontSize: 10, minWidth: 140 }}>
+                              <option value="skip">Skip</option>
+                              {ENTITY_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                            </select>
+                            {state?.headers?.length && state?.targetEntity !== 'skip' && (
+                              <button type="button" onClick={() => void previewGoogleSheetTab(tab.sheetName)} disabled={googleLoading} style={{ padding: '6px 10px', fontSize: 10, fontWeight: 500, background: '#f0edff', color: '#5b3bd6', border: '1px solid #dcd5f7', borderRadius: 6 }}>Preview</button>
+                            )}
+                            <span style={{ fontSize: 10, color: state?.included && state?.targetEntity !== 'skip' ? '#1e4d36' : '#9aa4b2', fontWeight: 600 }}>
+                              {state?.included && state?.targetEntity !== 'skip' ? 'Included' : 'Excluded'}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {Object.values(googleTabStates).some((s) => s.included && s.targetEntity !== 'skip') && (
+                      <div style={{ marginTop: 14, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <button type="button" className="button button-primary" onClick={syncGoogleSheets} disabled={googleSyncing} style={{ fontWeight: 600 }}>
+                          {googleSyncing ? 'Syncing…' : 'Import All Selected Tabs'}
+                        </button>
+                        {googleSyncResult && <div style={{ fontSize: 11, color: '#2d3748', fontWeight: 600 }}>{googleSyncResult.totalImported} row(s) imported across {googleSyncResult.results.length} tab(s)</div>}
+                      </div>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+          </section>
+
+          <section className="card" style={{ padding: 20, marginBottom: 18 }}>
+            <h3 style={{ margin: '0 0 10px', fontSize: 14, fontWeight: 600, color: '#2d3748' }}>Starter templates</h3>
+            <p style={{ margin: '0 0 12px', fontSize: 12, color: '#718096' }}>Download a ready-to-use CSV template with headers and sample data for each entity type.</p>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {ENTITY_OPTIONS.map((option) => (
+                <button key={option.value} type="button" className="button button-secondary" onClick={() => downloadTemplate(option.value)} style={{ fontSize: 12 }}>Download {option.label} template</button>
+              ))}
             </div>
-            <div className="form-actions">
-              <button className="button button-secondary" onClick={cancelImport} disabled={importing}>Cancel</button>
-              <button className="button button-primary" onClick={() => void confirmImport()} disabled={importing} style={{ fontWeight: 600 }}>{importing ? 'Importing…' : 'Confirm import'}</button>
-            </div>
-          </div>
-        </div>
+          </section>
+
+          <section className="card" style={{ padding: 20, marginBottom: 18 }}>
+            <h3 style={{ margin: '0 0 10px', fontSize: 14, fontWeight: 600, color: '#2d3748' }}>Imported batches</h3>
+            <p style={{ margin: '0 0 12px', fontSize: 12, color: '#718096' }}>Review, re-activate, or remove past import batches.</p>
+            {importSources.length === 0 ? (
+              <div style={{ padding: '28px 16px', textAlign: 'center', background: '#fafbfc', borderRadius: 10, border: '1px dashed #e8ebf1' }}>
+                <div style={{ fontSize: 28, marginBottom: 8 }}>📥</div>
+                <p style={{ margin: '0 0 6px', fontSize: 14, fontWeight: 500, color: '#3d4852' }}>No import batches yet</p>
+                <p style={{ margin: 0, fontSize: 12, color: '#718096' }}>Upload a file and import your first batch of data to see it here.</p>
+              </div>
+            ) : (
+              <div style={{ marginTop: 12, display: 'grid', gap: 10 }}>
+                {importSources.map((source) => (
+                  <div key={source.batchId} style={{ border: '1px solid #e8ebf1', borderRadius: 10, padding: 14, display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', background: source.status === 'declined' ? '#fffaf5' : '#fff' }}>
+                    <div style={{ minWidth: 0 }}>
+                      <strong style={{ fontSize: 13, color: '#2d3748' }}>{source.fileName} — {source.sheetName}</strong>
+                      <p style={{ margin: '4px 0 0', fontSize: 11, color: '#718096' }}>{source.targetEntity} · {source.rowCount} row(s) · {new Date(source.importedAt).toLocaleString()}</p>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: 10, fontWeight: 600, padding: '4px 8px', borderRadius: 999, background: source.status === 'active' ? '#f2fbf7' : '#fff5f5', color: source.status === 'active' ? '#1e4d36' : '#c53030' }}>
+                        {source.status === 'active' ? 'Active' : 'Declined'}
+                      </span>
+                      <button className="button button-ghost" onClick={() => toggleDecline(source)} style={{ fontSize: 11, fontWeight: 500 }}>{source.status === 'active' ? 'Decline' : 'Reactivate'}</button>
+                      <button className="button button-ghost" onClick={() => void removeImport(source)} style={{ fontSize: 11, fontWeight: 500, color: '#e53e3e' }}>Remove</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </>
       )}
     </main>
   );
 }
 
 export default GoogleSheetsPage;
-
-
-
-
-
-
-
