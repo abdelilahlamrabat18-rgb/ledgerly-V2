@@ -7,6 +7,7 @@ import { PreferencesProvider, usePreferences } from './context/PreferencesContex
 import { TrialExpiredPrompt } from './components/TrialExpiredPrompt';
 import { TrialNoticeBanner, PaywallGate } from './components/shared/TrialNoticeBanner';
 import { ProtectedRoute } from './components/routes/ProtectedRoute';
+import { NotificationProvider } from './context/NotificationContext';
 
 const LandingPage = lazy(() => import('./pages/LandingPage').then((module) => ({ default: module.LandingPage })));
 const PrivacyPage = lazy(() => import('./pages/PrivacyPage').then((module) => ({ default: module.PrivacyPage })));
@@ -95,9 +96,10 @@ function LanguageDirection() {
 export default function App() {
   return (
     <PreferencesProvider>
-      <LanguageDirection />
-      <LazyBoundary>
-        <Routes>
+      <NotificationProvider>
+        <LanguageDirection />
+        <LazyBoundary>
+          <Routes>
       <Route path="/" element={<LandingPage />} />
       <Route path="/privacy" element={<PrivacyPage />} />
       <Route path="/terms" element={<TermsPage />} />
@@ -130,6 +132,7 @@ export default function App() {
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
       </LazyBoundary>
+      </NotificationProvider>
     </PreferencesProvider>
   );
 }

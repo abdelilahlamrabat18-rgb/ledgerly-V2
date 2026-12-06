@@ -1,4 +1,4 @@
-import { Bell, Globe, Menu, Search, X, ChevronDown } from 'lucide-react';
+import { Globe, Menu, Search, X, ChevronDown } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useAuth } from '../../context/AuthContext';
@@ -6,6 +6,7 @@ import { usePreferences } from '../../context/PreferencesContext';
 import type { SupportedLanguage } from '../../context/PreferencesContext';
 import { initials } from '../../lib/utils';
 import { LedgerlyLockup } from '../../components/LedgerlyLockup';
+import { NotificationCenter } from '../../components/NotificationCenter';
 
 const titles: Record<string, string> = { '/app': 'Dashboard', '/app/transactions': 'Transactions', '/app/analytics': 'Analytics', '/app/clients': 'Clients', '/app/invoices': 'Invoices', '/app/expenses': 'Expenses', '/app/orders': 'Orders', '/app/google-sheets': 'Data Import', '/app/settings': 'Settings' };
 
@@ -71,7 +72,7 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
         <div className="search-box"><Search size={15} /><input aria-label="Search workspace" placeholder="Search anything..." /></div>
       </div>
       <div className="topbar-actions">
-        <button className="icon-button" aria-label="Notifications"><Bell size={17} /></button>
+        <NotificationCenter />
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <div ref={currencyWrapperRef} style={{ position: 'relative' }}>
             <button

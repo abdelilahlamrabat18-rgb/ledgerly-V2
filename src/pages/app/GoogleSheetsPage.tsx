@@ -4,6 +4,7 @@ import * as XLSX from 'xlsx';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
 import { usePreferences } from '../../context/PreferencesContext';
+import { useNotifications } from '../../context/NotificationContext';
 import { createEntitiesBatch, deleteEntity, entityFields, listEntity } from '../../services/dataService';
 import { listGoogleTabs, previewGoogleTab, syncGoogleTabs, startGoogleConnection, disconnectGoogle, loadGoogleConnection, type GoogleConnection, type GoogleTabInfo, type GoogleTabMapping, type GoogleSyncResult } from '../../services/googleSheets';
 import { toCSV, downloadCSV } from '../../lib/export';
@@ -503,6 +504,7 @@ export function GoogleSheetsPage() {
   const { toast } = useToast();
   const { user } = useAuth();
   const { getVendorCategory, setVendorCategory } = usePreferences();
+  const { recordUsage } = useNotifications();
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -1169,6 +1171,7 @@ export function GoogleSheetsPage() {
       console.log('[ledgerly][import] confirmImport finished', { targetTable: importTarget, authUserId: user?.id, imported, skipped });
       setImportResult({ imported, skipped });
       if (imported > 0) {
+        void recordUsage(imported);
         // Check if we're in a multi-sheet workbook with unimported tabs
         const isMultiSheetWorkbook = isMultiSheet && selectedSheet;
         const unimportedSheets = isMultiSheetWorkbook
