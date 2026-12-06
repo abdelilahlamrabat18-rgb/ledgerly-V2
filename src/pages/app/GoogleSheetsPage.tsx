@@ -1028,6 +1028,7 @@ export function GoogleSheetsPage() {
       let totalImported = 0;
       let totalSkipped = 0;
       const newImportSources: ImportSource[] = [];
+      const sheetErrors: Array<{ sheetName: string; targetEntity: EntityName; message: string }> = [];
 
       // Process each ready sheet in order
       for (const { sheetName, targetEntity, state } of readySheets) {
@@ -1050,6 +1051,11 @@ export function GoogleSheetsPage() {
         let skipped = Math.max(dataRows.length - records.length, 0);
         let recordsToImport = records;
 
+        if (recordsToImport.length === 0) {
+          sheetErrors.push({ sheetName, targetEntity, message: 'No valid rows could be mapped from this sheet.' });
+          continue;
+        }
+
         if (skipDuplicates && state.duplicateCount > 0) {
           try {
             const existing = await listEntity(targetEntity);
@@ -1059,6 +1065,11 @@ export function GoogleSheetsPage() {
           } catch {
             // If duplicate lookup fails, continue with all mapped records.
           }
+        }
+
+        if (recordsToImport.length === 0) {
+          sheetErrors.push({ sheetName, targetEntity, message: 'All rows are duplicates of existing records.' });
+          continue;
         }
 
         saveMapping(targetEntity, state.mapping);
@@ -1075,29 +1086,32 @@ export function GoogleSheetsPage() {
           }
         }
 
-        if (recordsToImport.length) {
-          try {
-            const inserted = await createEntitiesBatch(targetEntity, recordsToImport as Record<string, unknown>[], user?.id);
-            imported = inserted.length || recordsToImport.length;
-            const batchId = `import-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-            const source: ImportSource = {
-              batchId,
-              fileName: fileName || 'File',
-              sheetName,
-              targetEntity,
-              rowCount: recordsToImport.length,
-              importedAt: new Date().toISOString(),
-              status: 'active',
-              recordIds: (inserted as Array<{ id?: string }>).map((record) => String(record.id || '')).filter(Boolean),
-            };
-            newImportSources.push(source);
-          } catch (err) {
-            console.error('[ledgerly][import] batch insert failed', { targetTable: targetEntity, authUserId: user?.id, error: err });
-            setImportError(err instanceof Error ? err.message : `Import failed for ${sheetName}.`);
-            toast(err instanceof Error ? err.message : `Import failed for ${sheetName}.`, 'error');
-            setImporting(false);
-            return;
+        try {
+          const inserted = await createEntitiesBatch(targetEntity, recordsToImport as Record<string, unknown>[], user?.id);
+          const actuallyInserted = Array.isArray(inserted) ? inserted.length : 0;
+          imported = actuallyInserted;
+          if (actuallyInserted === 0) {
+            sheetErrors.push({ sheetName, targetEntity, message: 'Insert returned no records.' });
+            continue;
           }
+          const batchId = `import-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          const source: ImportSource = {
+            batchId,
+            fileName: fileName || 'File',
+            sheetName,
+            targetEntity,
+            rowCount: recordsToImport.length,
+            importedAt: new Date().toISOString(),
+            status: 'active',
+            recordIds: (inserted as Array<{ id?: string }>).map((record) => String(record.id || '')).filter(Boolean),
+          };
+          newImportSources.push(source);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : `Import failed for ${sheetName}.`;
+          console.error('[ledgerly][import] batch insert failed', { targetTable: targetEntity, sheetName, authUserId: user?.id, error: err });
+          sheetErrors.push({ sheetName, targetEntity, message });
+          toast(`Import failed for ${sheetName}: ${message}`, 'error');
+          continue;
         }
 
         totalImported += imported;
@@ -1109,6 +1123,13 @@ export function GoogleSheetsPage() {
         const nextSources = [...newImportSources, ...importSources];
         setImportSources(nextSources);
         saveImportSources(nextSources);
+      }
+
+      // Report per-sheet errors if any
+      if (sheetErrors.length > 0) {
+        const errorSummary = sheetErrors.map(e => `${e.sheetName} (${e.targetEntity}): ${e.message}`).join('; ');
+        console.error('[ledgerly][import] confirmImportAll sheet errors', { errors: sheetErrors });
+        setImportError(`Some sheets failed: ${errorSummary}`);
       }
 
       console.log('[ledgerly][import] confirmImportAll finished', { totalImported, totalSkipped, sheets: readySheets.map(s => s.sheetName) });
@@ -1125,13 +1146,17 @@ export function GoogleSheetsPage() {
       setImportResult({ imported: totalImported, skipped: totalSkipped });
       
       if (totalImported > 0) {
-        toast(`Imported ${totalImported} row(s) across ${readySheets.length} sheet(s).`, 'success');
+        toast(`Imported ${totalImported} row(s) across ${readySheets.length - sheetErrors.length} sheet(s).`, 'success');
         window.dispatchEvent(new Event('ledgerly:data-updated'));
         navigate('/app');
         setTimeout(() => window.dispatchEvent(new Event('ledgerly:data-updated')), 150);
         return;
       }
-      toast('No valid rows were imported. Check your mapping and data.', 'error');
+      if (sheetErrors.length > 0) {
+        toast('Import failed for all sheets. Check the error details above.', 'error');
+      } else {
+        toast('No valid rows were imported. Check your mapping and data.', 'error');
+      }
     } catch (err) {
       console.error('[ledgerly][import] confirmImportAll fatal error', { authUserId: user?.id, error: err });
       const message = err instanceof Error ? err.message : 'Import failed.';

@@ -258,3 +258,95 @@ describe('multi-sheet workbook: Automation_Agency_Tracker_SAMPLE.xlsx', () => {
     expect(screen.getByText('ORD-001')).toBeInTheDocument();
   });
 });
+
+describe('multi-sheet workbook batch import', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.mockListEntity.mockResolvedValue([]);
+    mocks.mockCreateEntitiesBatch.mockResolvedValue([
+      { id: 'clients-1', user_id: 'u1' },
+      { id: 'invoices-1', user_id: 'u1' },
+      { id: 'expenses-1', user_id: 'u1' },
+      { id: 'orders-1', user_id: 'u1' },
+    ]);
+  });
+
+  it('imports all 4 ready sheets without manual card clicking and redirects to dashboard', async () => {
+    const workbook = {
+      SheetNames: ['Guide', 'Dashboard', 'Clients', 'Invoices', 'Expenses', 'Orders'],
+      Sheets: {
+        Guide: { __sheetName: 'Guide' },
+        Dashboard: { __sheetName: 'Dashboard' },
+        Clients: { __sheetName: 'Clients' },
+        Invoices: { __sheetName: 'Invoices' },
+        Expenses: { __sheetName: 'Expenses' },
+        Orders: { __sheetName: 'Orders' },
+      },
+    };
+    mocks.mockXlsxRead.mockReturnValue(workbook);
+    mocks.mockSheetToJson.mockImplementation((ws: any) => {
+      const name = ws.__sheetName;
+      const data: Record<string, unknown[][]> = {
+        Guide: [['Section', 'Content'], ['Welcome', 'Guide content']],
+        Dashboard: [['Metric', 'Value'], ['Total Revenue', '10000']],
+        Clients: [
+          ['Business Name', 'Contact Person', 'Email', 'Phone', 'Industry', 'Country', 'Status', 'Notes'],
+          ['Acme Corporation', 'Jane Doe', 'jane@acme.com', '+1-555-0100', 'Technology', 'USA', 'Active', 'VIP client'],
+        ],
+        Invoices: [
+          ['Invoice ID', 'Client', 'Total', 'Issue Date', 'Due Date', 'Payment Status'],
+          ['INV-1001', 'Acme Corporation', '2500.00', '2024-01-15', '2024-02-14', 'paid'],
+        ],
+        Expenses: [
+          ['Description', 'Vendor', 'Category', 'Amount', 'Date', 'Method'],
+          ['Adobe Creative Cloud', 'Adobe', 'Software', '599.88', '2024-01-10', 'card'],
+        ],
+        Orders: [
+          ['Order ID', 'Service', 'Client', 'Price', 'Order Date', 'Status'],
+          ['ORD-001', 'Website Redesign', 'Acme Corporation', '5000.00', '2024-01-20', 'completed'],
+        ],
+      };
+      return data[name] || [];
+    });
+
+    const file = new File([], 'Automation_Agency_Tracker_SAMPLE.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+
+    render(
+      <MemoryRouter>
+        <GoogleSheetsPage />
+      </MemoryRouter>
+    );
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [file] } });
+
+    // Wait for all sheets to load and mapping to be ready
+    await waitFor(() => {
+      expect(screen.getByText('Import All Ready Sheets (4)')).toBeInTheDocument();
+    });
+
+    // Click "Import All Ready Sheets (4)"
+    fireEvent.click(screen.getByText('Import All Ready Sheets (4)'));
+
+    // Wait for import to complete
+    await waitFor(() => {
+      expect(screen.getByText(/Import complete:/)).toBeInTheDocument();
+    }, { timeout: 5000 });
+
+    // Verify createEntitiesBatch was called for all entities
+    expect(mocks.mockCreateEntitiesBatch).toHaveBeenCalled();
+
+    // Verify each entity was called with correct target
+    const calls = mocks.mockCreateEntitiesBatch.mock.calls;
+    const entitiesCalled = calls.map((c: any) => c[0]);
+    expect(entitiesCalled).toContain('clients');
+    expect(entitiesCalled).toContain('invoices');
+    expect(entitiesCalled).toContain('expenses');
+    expect(entitiesCalled).toContain('orders');
+
+    // Verify import result is shown
+    expect(screen.getByText(/Import complete:/)).toBeInTheDocument();
+  });
+});
