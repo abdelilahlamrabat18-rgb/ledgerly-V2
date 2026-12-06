@@ -4,6 +4,16 @@ import { MemoryRouter } from 'react-router-dom';
 import { resetPaddleState } from '../../lib/paddle';
 import type { BillingState, Entitlement } from '../../lib/billing';
 
+vi.mock('../../lib/paddle', () => ({
+  ...vi.importActual('../../lib/paddle'),
+  resetPaddleState: vi.fn(() => {}),
+  isPaddleInitialized: () => true,
+  isPaddleInitializing: () => false,
+  getPaddleInitError: () => null,
+  ensurePaddleInitialized: () => Promise.resolve(true),
+  openPaddleCheckout: vi.fn(() => Promise.resolve(true)),
+}));
+
 const authMock = { user: { id: 'u1', email: 'a@b.com' }, isDemo: false };
 const billingMock: {
   state: BillingState | null;

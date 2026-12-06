@@ -10,10 +10,13 @@ vi.mock('../services/billing', () => ({
   fetchBillingState: vi.fn(),
   startTrialOnce: vi.fn(),
 }));
-vi.mock('./AuthContext', () => ({
-  useAuth: () => ({ user: { id: 'u1' }, loading: false, isDemo: false }),
-  AuthProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
-}));
+vi.mock('./AuthContext', () => {
+  const mockUser = { id: 'u1' };
+  return {
+    useAuth: () => ({ user: mockUser, loading: false, isDemo: false }),
+    AuthProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+  };
+});
 vi.mock('./ToastContext', () => ({
   useOptionalToast: () => ({}),
 }));

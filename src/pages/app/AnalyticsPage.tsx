@@ -1,17 +1,21 @@
-import { BarChart3, Calendar, ChevronDown, ChevronUp, Clock, DollarSign, Download, FileText, Receipt, Search, TrendingUp, X, AlertTriangle, Percent, Calculator, CreditCard } from 'lucide-react';
+import { BarChart3, Calendar, ChevronDown, ChevronUp, Clock, DollarSign, Download, FileText, Lock, Receipt, Search, TrendingUp, X, AlertTriangle, Percent, Calculator, CreditCard, ArrowRight, ExternalLink } from 'lucide-react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { MetricCard } from '../../components/shared/MetricCard';
 import { LoadingState } from '../../components/shared/LoadingState';
 import { PageError } from '../../components/shared/PageError';
 import { useEntity } from '../../hooks/useBusinessData';
 import { usePreferences } from '../../context/PreferencesContext';
+import { useAuth } from '../../context/AuthContext';
+import { useBilling } from '../../context/BillingContext';
 import { formatDate, today, validateAmount } from '../../lib/utils';
 import { buildCashFlow, hasCashFlowData } from '../../lib/analytics';
 import { receivablesAging, breakEvenRevenue } from '../../lib/metrics';
 import { buildAnalyticsReport, analyticsFilename, generateCsvContent, generateJsonContent, generateXlsxBuffer, downloadCsv, downloadXlsx, downloadJson } from '../../lib/analyticsEngine';
 import type { AnalyticsPeriod } from '../../lib/analyticsEngine';
 import type { Client, Expense, Invoice, Order } from '../../types';
+import { getPlanEntitlements } from '../../lib/entitlements';
 
 type InvoiceStatusFilter = 'all' | 'paid' | 'draft' | 'pending' | 'overdue' | 'cancelled';
 type OrderStatusFilter = 'all' | 'pending' | 'processing' | 'completed' | 'cancelled';
@@ -34,12 +38,43 @@ function periodLabel(period: AnalyticsPeriod, language: 'en' | 'fr' | 'ar'): str
   }
 }
 
+function formatDelta(delta: number): string {
+  const d = Number.isFinite(delta) ? delta : 0;
+  const sign = d >= 0 ? '+' : '';
+  return `${sign}${d.toFixed(1)}%`;
+}
+
+function AnalyticsEmptyState({ message, linkLabel }: { message?: string; linkLabel?: string }) {
+  const { language } = usePreferences();
+  const navigate = useNavigate();
+  const t = (en: string, fr: string, ar: string): string => {
+    switch (language) {
+      case 'fr': return fr;
+      case 'ar': return ar;
+      default: return en;
+    }
+  };
+  return (
+    <div className="chart-empty-state">
+      <div className="empty-icon"><BarChart3 size={18} /></div>
+      <strong>{t('No data available yet', 'Aucune donnée disponible pour le moment', 'لا توجد بيانات متاحة بعد')}</strong>
+      <p>{message ?? t('Record a paid invoice or expense to build your analytics.', 'Enregistrez une facture payée ou une dépense pour générer vos analyses.', 'سجل فاتورة مدفوعة أو مصروف لبناء تحليلاتك.')}</p>
+      <button className="button button-primary" onClick={() => navigate('/app/google-sheets')} style={{ marginTop: 10, padding: '8px 14px', fontSize: 12 }}>
+        {linkLabel ?? t('Go to Data Import', 'Aller à l’import de données', 'الذهاب إلى استيراد البيانات')} <ArrowRight size={12} />
+      </button>
+    </div>
+  );
+}
+
 export function AnalyticsPage() {
   const invoices = useEntity<Invoice>('invoices');
   const expenses = useEntity<Expense>('expenses');
   const clients = useEntity<Client>('clients');
   const orders = useEntity<Order>('orders');
-  const { formatCurrency, formatDate, language } = usePreferences();
+  const { formatCurrency, formatDate: formatDatePref, language } = usePreferences();
+  const { user, isDemo } = useAuth();
+  const { state: billingState } = useBilling();
+  const navigate = useNavigate();
   const loading = invoices.loading || expenses.loading || clients.loading || orders.loading;
   const error = invoices.error || expenses.error || clients.error || orders.error;
   const [period, setPeriod] = useState<AnalyticsPeriod>('all_time');
@@ -57,6 +92,21 @@ export function AnalyticsPage() {
       default: return en;
     }
   };
+
+  // ---- Entitlement (Starter vs Pro) ----
+  const planId = (billingState?.trial?.plan ?? 'starter') as 'starter' | 'pro';
+  const { isPro } = getPlanEntitlements(isDemo ? 'pro' : planId);
+  const availablePeriods = isPro ? PERIODS : PERIODS.filter((p) => p !== 'all_time');
+  if (!availablePeriods.includes(period)) setPeriod('this_month');
+
+  // ---- Dataset presence (raw items, not period-filtered) ----
+  const datasetCounts = {
+    invoices: invoices.items.length,
+    expenses: expenses.items.length,
+    clients: clients.items.length,
+    orders: orders.items.length,
+  };
+  const datasetsWithData = Object.values(datasetCounts).filter((n) => n > 0).length;
 
   const now = new Date();
   const report = buildAnalyticsReport(
@@ -91,11 +141,6 @@ export function AnalyticsPage() {
   const expenseDelta = summary.expenseDeltaPercent;
   const breakEven = breakEvenRevenue(breakEvenState.fixedCosts, breakEvenState.marginPercent);
 
-  const formatDelta = (delta: number) => {
-    const sign = delta >= 0 ? '+' : '';
-    return `${sign}${delta.toFixed(1)}%`;
-  };
-
   const revenuePaidLabel = t('paid invoices', 'factures payées', 'فواتير مدفوعة');
   const vsPriorLabel = t('vs prior', 'vs période précédente', 'مقارنة بالسابقة');
   const expenseEntriesLabel = t('expense entries', 'entrées de dépenses', 'إدخالات مصروفات');
@@ -104,6 +149,11 @@ export function AnalyticsPage() {
   const expenseDetail = `${summary.expenseCount} ${expenseEntriesLabel} · ${formatDelta(expenseDelta)} ${vsPriorLabel}`;
 
   const handleExportXlsx = () => {
+    if (!isPro) {
+      navigate('/app/billing');
+      setShowExportMenu(false);
+      return;
+    }
     const buffer = generateXlsxBuffer(report);
     downloadXlsx(buffer, analyticsFilename(period, 'xlsx'));
     setShowExportMenu(false);
@@ -137,20 +187,50 @@ export function AnalyticsPage() {
   };
 
   if (loading) return <main className="page-wrap"><LoadingState label="Loading your analytics…" /></main>;
+
+  // ---- Full-page empty state: no datasets have any rows ----
+  if (datasetsWithData === 0) {
+    return (
+      <main className="page-wrap">
+        <div className="page-heading"><div><p className="eyebrow">{t('Performance', 'Performance', 'الأداء')}</p><h1 className="page-title">{t('Analytics', 'Analytique', 'التحليلات')}</h1><p className="page-subtitle">{t('A view of recorded paid invoices and expenses from your workspace.', 'Une vue des factures payées et des dépenses enregistrées dans votre espace de travail.', 'عرض للفواتير المدفوعة والنفقات المسجلة في مساحة العمل الخاصة بك.')}</p></div></div>
+        <section className="card" style={{ maxWidth: 560, margin: '40px auto', textAlign: 'center', padding: 40 }}>
+          <div className="empty-icon" style={{ fontSize: 40, marginBottom: 12, color: '#9aa4b2' }}><BarChart3 /></div>
+          <h2 className="card-title">{t('No data to analyze yet', "Aucune donnée à analyser pour le moment", 'لا توجد بيانات للتحليل بعد')}</h2>
+          <p style={{ color: '#718096', marginTop: 8, lineHeight: 1.6 }}>
+            {t('Analytics unlocks once you import clients, invoices, expenses, or orders from a Google Sheet or CSV.', 'L’analyse se débloque une fois que vous avez importé des clients, factures, dépenses ou commandes depuis une feuille Google ou un fichier CSV.', 'يتم إلغاء قفل التحليلات بمجرد استيراد العملاء أو الفواتير أو المصروفات أو الطلبات من جدول بيانات Google أو ملف CSV.')}
+          </p>
+          <button className="button button-primary" onClick={() => navigate('/app/google-sheets')} style={{ marginTop: 16, padding: '10px 18px', fontWeight: 700 }}>
+            {t('Go to Data Import', 'Aller à l’import de données', 'الذهاب إلى استيراد البيانات')} <ArrowRight size={12} />
+          </button>
+        </section>
+      </main>
+    );
+  }
   return <main className="page-wrap">
-    <div className="page-heading"><div><p className="eyebrow">{t('Performance', 'Performance', 'الأداء')}</p><h1 className="page-title">{t('Analytics', 'Analytique', 'التحليلات')}</h1><p className="page-subtitle">{t('A view of recorded paid invoices and expenses from your workspace.', 'Une vue des factures payées et des dépenses enregistrées dans votre espace de travail.', 'عرض للفواتير المدفوعة والنفقات المسجلة في مساحة العمل الخاصة بك.')}</p></div>
+    <div className="page-heading"><div><p className="eyebrow">{t('Performance', 'Performance', 'الأداء')}</p><h1 className="page-title">{t('Analytics', 'Analytique', 'التحليلات')}</h1><p className="page-subtitle">{t('A view of recorded paid invoices and expenses from your workspace.', 'Une vue des factures payées et des dépenses enregistrées dans votre espace de travail.', 'عرض للفواتير المدفوعة والنفقات المسجلة في مساحة العمل الخاصة بك.')}</p></div></div>
       <div className="analytics-toolbar" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         <div style={{ position: 'relative' }}>
           <button className="button button-secondary" onClick={() => setShowExportMenu(!showExportMenu)}><Download size={14} /> {t('Export report', 'Exporter le rapport', 'تصدير التقرير')}</button>
-          {showExportMenu && <div className="export-dropdown" style={{ position: 'absolute', top: '100%', right: 0, marginTop: 6, background: '#fff', border: '1px solid #e8ebf1', borderRadius: 8, boxShadow: '0 8px 24px rgba(20,28,40,0.12)', zIndex: 50, minWidth: 200 }}><button className="dropdown-item" onClick={handleExportXlsx} style={{ width: '100%', textAlign: 'left', padding: '10px 12px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: '#3d4852' }}><FileText size={12} style={{ marginRight: 6 }} />Excel (.xlsx)</button><button className="dropdown-item" onClick={handleExportCsv} style={{ width: '100%', textAlign: 'left', padding: '10px 12px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: '#3d4852', borderTop: '1px solid #f0f2f5' }}><FileText size={12} style={{ marginRight: 6 }} />CSV (.csv)</button><button className="dropdown-item" onClick={handleExportJson} style={{ width: '100%', textAlign: 'left', padding: '10px 12px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: '#3d4852', borderTop: '1px solid #f0f2f5' }}><FileText size={12} style={{ marginRight: 6 }} />JSON (.json)</button></div>}
+          {showExportMenu && <div className="export-dropdown" style={{ position: 'absolute', top: '100%', right: 0, marginTop: 6, background: '#fff', border: '1px solid #e8ebf1', borderRadius: 8, boxShadow: '0 8px 24px rgba(20,28,40,0.12)', zIndex: 50, minWidth: 200 }}>
+            {!isPro && <div style={{ padding: '8px 12px', fontSize: 11, color: '#c26a2a', borderBottom: '1px solid #f0f2f5', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '.06em', fontWeight: 800 }}>{t('Pro feature', 'Fonctionnalité Pro', 'ميزة Pro')}</div>}
+            <button className="dropdown-item" onClick={handleExportXlsx} style={{ width: '100%', textAlign: 'left', padding: '10px 12px', background: 'none', border: 'none', cursor: isPro ? 'pointer' : 'default', fontSize: 12, color: isPro ? '#3d4852' : '#9aa4b2', borderTop: '1px solid #f0f2f5' }} disabled={!isPro}>
+              <FileText size={12} style={{ marginRight: 6 }} />Excel (.xlsx){!isPro && <span style={{ fontSize: 10, color: '#c26a2a', marginLeft: 6 }}> (Pro)</span>}
+            </button>
+            <button className="dropdown-item" onClick={handleExportCsv} style={{ width: '100%', textAlign: 'left', padding: '10px 12px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: '#3d4852', borderTop: '1px solid #f0f2f5' }}><FileText size={12} style={{ marginRight: 6 }} />CSV (.csv)</button>
+            <button className="dropdown-item" onClick={handleExportJson} style={{ width: '100%', textAlign: 'left', padding: '10px 12px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: '#3d4852', borderTop: '1px solid #f0f2f5' }}><FileText size={12} style={{ marginRight: 6 }} />JSON (.json)</button>
+          </div>}
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          {PERIODS.map((p) => <button key={p} className={`button ${period === p ? 'button-primary' : 'button-secondary'}`} onClick={() => { setPeriod(p); if (p !== 'custom') { setCustomStart(''); setCustomEnd(''); } }}>{periodLabel(p, language)}</button>)}
+          {availablePeriods.map((p) => (
+            <button key={p} className={`button ${period === p ? 'button-primary' : 'button-secondary'}`} onClick={() => { setPeriod(p); if (p !== 'custom') { setCustomStart(''); setCustomEnd(''); } }} disabled={p === 'all_time' && !isPro} title={p === 'all_time' && !isPro ? t('All-time range is a Pro feature', 'La plage « Toute la période » est une fonctionnalité Pro', 'نطاق "جميع الأوقات" هو ميزة محترفة') : undefined}>
+              {periodLabel(p, language)}
+              {p === 'all_time' && isPro && <span style={{ fontSize: 10, color: '#c26a2a', marginLeft: 6 }}> (Pro)</span>}
+            </button>
+          ))}
           {period === 'custom' && <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><input type="date" className="form-input" style={{ width: 150 }} value={customStart} onChange={(e) => setCustomStart(e.target.value)} placeholder={t('Start date', 'Date de début', 'تاريخ البدء')} /><input type="date" className="form-input" style={{ width: 150 }} value={customEnd} onChange={(e) => setCustomEnd(e.target.value)} placeholder={t('End date', 'Date de fin', 'تاريخ الانتهاء')} /></div>}
         </div>
         <select className="filter-select" value={invoiceStatusFilter} onChange={(e) => setInvoiceStatusFilter(e.target.value as InvoiceStatusFilter)} style={{ minWidth: 160 }}><option value="all">{t('All statuses', 'Tous les statuts', 'جميع الحالات')}</option><option value="paid">{t('Paid', 'Payé', 'مدفوع')}</option><option value="draft">{t('Draft', 'Brouillon', 'مسودة')}</option><option value="pending">{t('Pending', 'En attente', 'قيد الانتظار')}</option><option value="overdue">{t('Overdue', 'En retard', 'متأخرة')}</option><option value="cancelled">{t('Cancelled', 'Annulé', 'ملغاة')}</option></select>
       </div>
-    </div>
     {error && <PageError message={error} onRetry={() => { void invoices.refresh(); void expenses.refresh(); void clients.refresh(); void orders.refresh(); }} />}
     <div className="stats-grid">
       <MetricCard label={t('Revenue (HT)', 'Revenu (HT)', 'الإيرادات (ص.أ)')} value={formatCurrency(summary.revenueHt)} detail={revenueDetail} icon={DollarSign} tone="green" />
@@ -194,7 +274,7 @@ export function AnalyticsPage() {
     <section className="card" style={{ marginTop: 18 }}>
       <div className="card-header"><div><h2 className="card-title">{t('Top expense categories', 'Catégories de dépenses principales', 'أفضل فئات المصروفات')}</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>{t('Expenses grouped by category in the selected period.', 'Dépenses regroupées par catégorie sur la période sélectionnée.', 'المصروفات مجمعة حسب الفئة خلال الفترة المختارة.')}</p></div></div>
       <div style={{ padding: 16 }}>
-        {breakdowns.topExpenseCategories.length ? (
+        {periodExpenses.length ? (
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
               <thead>
@@ -216,13 +296,29 @@ export function AnalyticsPage() {
             </table>
           </div>
         ) : (
-          <div style={{ textAlign: 'center', padding: '24px 16px', color: '#718096' }}>{t('No expenses in this period.', 'Aucune dépense sur cette période.', 'لا توجد مصروفات خلال هذه الفترة.')}</div>
+          <AnalyticsEmptyState message={t('Record expenses to see category totals.', 'Enregistrez des dépenses pour voir les totaux par catégorie.', 'سجل المصروفات لعرض الإجماليات حسب الفئة.')} linkLabel={t('Go to Data Import', 'Aller à l’import de données', 'الذهاب إلى استيراد البيانات')} />
         )}
       </div>
     </section>
     <div className="dashboard-grid">
-      <section className="card"><div className="card-header"><div><h2 className="card-title">{t('Revenue & expenses', 'Revenus & dépenses', 'الإيرادات والمصروفات')}</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>{t('Monthly totals for the selected range', 'Totaux mensuels pour la plage sélectionnée', 'الإجمالي الشهري للنطاق المحدد')}</p></div></div>{hasCashFlowData(buildCashFlow(periodInvoices, periodExpenses, 12)) ? <div className="chart-wrap" style={{ height: 300 }}><ResponsiveContainer width="100%" height="100%"><AreaChart data={buildCashFlow(periodInvoices, periodExpenses, 12)} margin={{ top: 8, right: 15, left: -12, bottom: 0 }}><defs><linearGradient id="analyticsRevenue" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#8d7cf1" stopOpacity={.2} /><stop offset="95%" stopColor="#8d7cf1" stopOpacity={0} /></linearGradient><linearGradient id="analyticsExpense" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#f59b64" stopOpacity={.16} /><stop offset="95%" stopColor="#f59b64" stopOpacity={0} /></linearGradient></defs><CartesianGrid vertical={false} /><XAxis dataKey="month" tickLine={false} axisLine={false} /><YAxis tickLine={false} axisLine={false} tickFormatter={(value) => value >= 1000 ? `${formatCurrency(value / 1000).replace(/[^0-9.]/g, '')}k` : formatCurrency(value)} /><Tooltip formatter={(value) => formatCurrency(Number(value))} contentStyle={{ border: '1px solid #e8ebf1', borderRadius: 8, fontSize: 11 }} /><Area type="monotone" dataKey="income" name={t('Paid revenue', 'Revenus payés', 'الإيرادات المدفوعة')} stroke="#725cea" fill="url(#analyticsRevenue)" strokeWidth={2} /><Area type="monotone" dataKey="expenses" name={t('Expenses', 'Dépenses', 'المصروفات')} stroke="#f59b64" fill="url(#analyticsExpense)" strokeWidth={2} /></AreaChart></ResponsiveContainer></div> : <AnalyticsEmptyState message={t('Record a paid invoice or expense to build your analytics.', 'Enregistrez une facture payée ou une dépense pour générer vos analyses.', 'سجل فاتورة مدفوعة أو مصروف لبناء تحليلاتك.')} />}</section>
-      <section className="card"><div className="card-header"><div><h2 className="card-title">{t('Expenses by category', 'Dépenses par catégorie', 'المصروفات حسب الفئة')}</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>{t('Based on your recorded expenses', 'Basé sur vos dépenses enregistrées', 'استنادًا إلى مصروفاتك المسجلة')}</p></div></div>{breakdowns.topExpenseCategories.length ? <div className="chart-wrap" style={{ height: 300 }}><ResponsiveContainer width="100%" height="100%"><BarChart data={breakdowns.topExpenseCategories} layout="vertical" margin={{ top: 6, right: 14, left: 4, bottom: 0 }}><CartesianGrid horizontal={false} /><XAxis type="number" tickLine={false} axisLine={false} tickFormatter={(value) => value >= 1000 ? `${formatCurrency(value / 1000).replace(/[^0-9.]/g, '')}k` : formatCurrency(value)} /><YAxis dataKey="category" type="category" width={80} tickLine={false} axisLine={false} /><Tooltip formatter={(value) => formatCurrency(Number(value))} contentStyle={{ border: '1px solid #e8ebf1', borderRadius: 8, fontSize: 11 }} /><Bar dataKey="total" name={t('Expenses', 'Dépenses', 'المصروفات')} fill="#8d7cf1" radius={[0, 5, 5, 0]} /></BarChart></ResponsiveContainer></div> : <AnalyticsEmptyState message={t('Record expenses to see category totals.', 'Enregistrez des dépenses pour voir les totaux par catégorie.', 'سجل المصروفات لعرض الإجماليات حسب الفئة.')} />}</section>
+      <section className="card"><div className="card-header"><div><h2 className="card-title">{t('Revenue & expenses', 'Revenus & dépenses', 'الإيرادات والمصروفات')}</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>{t('Monthly totals for the selected range', 'Totaux mensuels pour la plage sélectionnée', 'الإجمالي الشهري للنطاق المحدد')}</p></div></div>
+        {hasCashFlowData(buildCashFlow(periodInvoices, periodExpenses, 12)) ? (
+          <div className="chart-wrap" style={{ height: 300 }}>
+            <ResponsiveContainer width="100%" height="100%"><AreaChart data={buildCashFlow(periodInvoices, periodExpenses, 12)} margin={{ top: 8, right: 15, left: -12, bottom: 0 }}><defs><linearGradient id="analyticsRevenue" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#8d7cf1" stopOpacity={.2} /><stop offset="95%" stopColor="#8d7cf1" stopOpacity={0} /></linearGradient><linearGradient id="analyticsExpense" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#f59b64" stopOpacity={.16} /><stop offset="95%" stopColor="#f59b64" stopOpacity={0} /></linearGradient></defs><CartesianGrid vertical={false} /><XAxis dataKey="month" tickLine={false} axisLine={false} /><YAxis tickLine={false} axisLine={false} tickFormatter={(value) => value >= 1000 ? `${formatCurrency(value / 1000).replace(/[^0-9.]/g, '')}k` : formatCurrency(value)} /><Tooltip formatter={(value) => formatCurrency(Number(value))} contentStyle={{ border: '1px solid #e8ebf1', borderRadius: 8, fontSize: 11 }} /><Area type="monotone" dataKey="income" name={t('Paid revenue', 'Revenus payés', 'الإيرادات المدفوعة')} stroke="#725cea" fill="url(#analyticsRevenue)" strokeWidth={2} /><Area type="monotone" dataKey="expenses" name={t('Expenses', 'Dépenses', 'المصروفات')} stroke="#f59b64" fill="url(#analyticsExpense)" strokeWidth={2} /></AreaChart></ResponsiveContainer>
+          </div>
+        ) : (
+          <AnalyticsEmptyState message={t('Record a paid invoice or expense to build your revenue vs. expenses chart.', 'Enregistrez une facture payée ou une dépense pour générer votre graphique revenus vs. dépenses.', 'سجل فاتورة مدفوعة أو مصروف لبناء رسم بياني للإيرادات مقابل المصروفات.')} linkLabel={t('Go to Data Import', 'Aller à l’import de données', 'الذهاب إلى استيراد البيانات')} />
+        )}
+      </section>
+      <section className="card"><div className="card-header"><div><h2 className="card-title">{t('Expenses by category', 'Dépenses par catégorie', 'المصروفات حسب الفئة')}</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>{t('Based on your recorded expenses', 'Basé sur vos dépenses enregistrées', 'استنادًا إلى مصروفاتك المسجلة')}</p></div></div>
+        {breakdowns.topExpenseCategories.length ? (
+          <div className="chart-wrap" style={{ height: 300 }}>
+            <ResponsiveContainer width="100%" height="100%"><BarChart data={breakdowns.topExpenseCategories} layout="vertical" margin={{ top: 6, right: 14, left: 4, bottom: 0 }}><CartesianGrid horizontal={false} /><XAxis type="number" tickLine={false} axisLine={false} tickFormatter={(value) => value >= 1000 ? `${formatCurrency(value / 1000).replace(/[^0-9.]/g, '')}k` : formatCurrency(value)} /><YAxis dataKey="category" type="category" width={80} tickLine={false} axisLine={false} /><Tooltip formatter={(value) => formatCurrency(Number(value))} contentStyle={{ border: '1px solid #e8ebf1', borderRadius: 8, fontSize: 11 }} /><Bar dataKey="total" name={t('Expenses', 'Dépenses', 'المصروفات')} fill="#8d7cf1" radius={[0, 5, 5, 0]} /></BarChart></ResponsiveContainer>
+          </div>
+        ) : (
+          <AnalyticsEmptyState message={t('Record expenses to see category totals.', 'Enregistrez des dépenses pour voir les totaux par catégorie.', 'سجل المصروفات لعرض الإجماليات حسب الفئة.')} linkLabel={t('Go to Data Import', 'Aller à l’import de données', 'الذهاب إلى استيراد البيانات')} />
+        )}
+      </section>
     </div>
     <section className="card" style={{ marginTop: 18 }}>
       <div className="card-header"><h2 className="card-title">{t('Receivables Aging', 'Vieille des créances', 'تقدم الذمم المدينة')}</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>{t('Unpaid invoices grouped by days past due', 'Factures impayées groupées par jours de retard', 'الفواتير غير المدفوعة مجمعة حسب أيام التأخير')}</p></div>
@@ -261,9 +357,17 @@ export function AnalyticsPage() {
         </div>
       </div>
     </section>
+    {!isPro && (
+      <section className="card" style={{ marginTop: 18, border: '1px dashed #e8ebf1', background: '#fdfafe' }}>
+        <div style={{ padding: 18, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <Lock size={16} style={{ color: '#c26a2a' }} />
+          <div>
+            <div style={{ fontWeight: 800, fontSize: 13, color: '#1a202c' }}>{t('Advanced analytics', 'Analytique avancée', 'التحليلات المتقدمة')}</div>
+            <div style={{ fontSize: 11, color: '#718096', marginTop: 2 }}>{t('Extended date ranges (All Time) and Excel (.xlsx) export are Pro features. Core metrics and charts remain available on Starter.', 'Les plages étendues (Toute la période) et l’export Excel (.xlsx) sont des fonctionnalités Pro. Les métriques et graphiques principaux restent disponibles en Starter.', 'نطاقات التاريخ الممتدة (جميع الأوقات) وتصدير إكسل (.xlsx) هي ميزات Pro. تظل المقاييس والرسوم البيانية الأساسية متوفرة في البداية.')}</div>
+          </div>
+          <button className="button button-primary" onClick={() => navigate('/app/billing')} style={{ marginLeft: 'auto', padding: '8px 16px', fontSize: 12, fontWeight: 700 }}>{t('Upgrade to Pro', 'Passer à Pro', 'الترقية إلى Pro')}</button>
+        </div>
+      </section>
+    )}
   </main>;
-}
-
-function AnalyticsEmptyState({ message = 'Record a paid invoice or expense to build your analytics.' }: { message?: string }) {
-  return <div className="chart-empty-state"><div className="empty-icon"><BarChart3 size={18} /></div><strong>No data available yet</strong><p>{message}</p></div>;
 }

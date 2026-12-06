@@ -363,3 +363,141 @@ describe('generateXlsxBuffer', () => {
     expect(cells.length).toBeGreaterThan(0);
   });
 });
+
+describe('buildAnalyticsReport empty / single-dataset / multi-dataset resilience', () => {
+  it('0 rows across all datasets produces no NaN / Infinity and zeros everywhere', () => {
+    const report = buildAnalyticsReport([], [], [], [], 'this_month', undefined, undefined, 'USD', 'en', NOW);
+    const s = report.summary;
+    expect(s.revenueHt).toBe(0);
+    expect(s.revenueTtc).toBe(0);
+    expect(s.totalExpenses).toBe(0);
+    expect(s.netProfit).toBe(0);
+    expect(s.netProfitMargin).toBe(0);
+    expect(s.revenueDeltaPercent).toBe(0);
+    expect(s.expenseDeltaPercent).toBe(0);
+    expect(s.invoiceCount).toBe(0);
+    expect(s.paidInvoiceCount).toBe(0);
+    expect(s.expenseCount).toBe(0);
+    expect(s.orderCount).toBe(0);
+    expect(report.tax.collectedTotal).toBe(0);
+    expect(report.tax.deductibleTotal).toBe(0);
+    expect(report.tax.netTaxBalance).toBe(0);
+    expect(report.tax.byRate).toEqual([]);
+    expect(report.breakdowns.topClients).toEqual([]);
+    expect(report.breakdowns.topExpenseCategories).toEqual([]);
+    expect(report.breakdowns.unpaidBalance).toBe(0);
+    expect(report.breakdowns.overdueBalance).toBe(0);
+    // Every numeric field must be finite (no NaN / Infinity / -Infinity).
+    const numbers = Object.values(s).filter((v): v is number => typeof v === 'number');
+    numbers.forEach((n) => expect(Number.isFinite(n)).toBe(true));
+    expect(Number.isFinite(report.tax.collectedTotal)).toBe(true);
+    expect(Number.isFinite(report.tax.netTaxBalance)).toBe(true);
+  });
+
+  it('Invoices-only dataset renders valid revenue metrics without expenses or clients', () => {
+    const invs = [
+      invoice({ id: 'a', status: 'paid', amount: 1000, tva_amount: 200, tva_rate: '20%', client_id: 'c1', issue_date: '2026-06-05' }),
+      invoice({ id: 'b', status: 'pending', amount: 500, tva_amount: 0, tva_rate: null, client_id: 'c1', issue_date: '2026-06-10', balance_due: 500 }),
+    ];
+    const report = buildAnalyticsReport(invs, [], [], [], 'this_month', undefined, undefined, 'USD', 'en', NOW);
+    const s = report.summary;
+    expect(s.revenueHt).toBe(1000);
+    expect(s.revenueTtc).toBe(1200);
+    expect(s.totalExpenses).toBe(0);
+    expect(s.netProfit).toBe(1000);
+    expect(s.netProfitMargin).toBe(100);
+    expect(s.invoiceCount).toBe(2);
+    expect(s.paidInvoiceCount).toBe(1);
+    expect(s.expenseCount).toBe(0);
+    expect(s.orderCount).toBe(0);
+    expect(report.breakdowns.topClients.length).toBe(1);
+    expect(report.breakdowns.topExpenseCategories).toEqual([]);
+    expect(report.breakdowns.unpaidBalance).toBe(500);
+    Object.values(s).filter((v): v is number => typeof v === 'number').forEach((n) => expect(Number.isFinite(n)).toBe(true));
+  });
+
+  it('Expenses-only dataset renders valid expense metrics without revenue', () => {
+    const exps = [
+      expense({ id: 'x', amount: 400, category: 'Office', tva_amount: 80, tva_rate: '20%', date: '2026-06-05' }),
+      expense({ id: 'y', amount: 100, category: 'Travel', tva_amount: 0, tva_rate: null, date: '2026-06-10' }),
+    ];
+    const report = buildAnalyticsReport([], exps, [], [], 'this_month', undefined, undefined, 'USD', 'en', NOW);
+    const s = report.summary;
+    expect(s.revenueHt).toBe(0);
+    expect(s.revenueTtc).toBe(0);
+    expect(s.totalExpenses).toBe(500);
+    expect(s.netProfit).toBe(-500);
+    expect(s.netProfitMargin).toBe(0); // zero revenue => 0 margin, not -Infinity
+    expect(s.expenseCount).toBe(2);
+    expect(report.breakdowns.topExpenseCategories.length).toBe(2);
+    expect(report.breakdowns.topClients).toEqual([]);
+    Object.values(s).filter((v): v is number => typeof v === 'number').forEach((n) => expect(Number.isFinite(n)).toBe(true));
+    expect(Number.isFinite(report.tax.netTaxBalance)).toBe(true);
+  });
+
+  it('Clients-only dataset yields zero financials but valid empty breakdowns', () => {
+    const cls = [client({ id: 'c1', name: 'Alice Corp' }), client({ id: 'c2', name: 'Bob Ltd' })];
+    const report = buildAnalyticsReport([], [], [], cls, 'this_month', undefined, undefined, 'USD', 'en', NOW);
+    const s = report.summary;
+    expect(s.revenueHt).toBe(0);
+    expect(s.totalExpenses).toBe(0);
+    expect(s.netProfit).toBe(0);
+    expect(s.netProfitMargin).toBe(0);
+    expect(s.invoiceCount).toBe(0);
+    expect(report.breakdowns.topClients).toEqual([]);
+    expect(report.breakdowns.topExpenseCategories).toEqual([]);
+    Object.values(s).filter((v): v is number => typeof v === 'number').forEach((n) => expect(Number.isFinite(n)).toBe(true));
+  });
+
+  it('Orders-only dataset yields zero financials and valid order count', () => {
+    const ords = [order({ id: 'o1', total: 100, status: 'completed', order_date: '2026-06-05' })];
+    const report = buildAnalyticsReport([], [], ords, [], 'this_month', undefined, undefined, 'USD', 'en', NOW);
+    const s = report.summary;
+    expect(s.revenueHt).toBe(0);
+    expect(s.totalExpenses).toBe(0);
+    expect(s.orderCount).toBe(1);
+    expect(s.netProfit).toBe(0);
+    Object.values(s).filter((v): v is number => typeof v === 'number').forEach((n) => expect(Number.isFinite(n)).toBe(true));
+  });
+
+  it('malformed amounts and dates never throw or produce NaN', () => {
+    const badInvoices = [
+      invoice({ id: 'a', amount: Number.NaN, status: 'paid', issue_date: 'not-a-date' }),
+      invoice({ id: 'b', amount: Infinity, status: 'paid', issue_date: '2026-06-05' }),
+      invoice({ id: 'c', amount: -500, status: 'paid', issue_date: '2026-06-05' }),
+    ];
+    const badExpenses = [
+      expense({ id: 'x', amount: Number.NaN, date: 'bad-date' }),
+      expense({ id: 'y', amount: Infinity, date: '2026-06-05' }),
+    ];
+    expect(() => buildAnalyticsReport(badInvoices, badExpenses, [], [], 'this_month', undefined, undefined, 'USD', 'en', NOW)).not.toThrow();
+    const report = buildAnalyticsReport(badInvoices, badExpenses, [], [], 'this_month', undefined, undefined, 'USD', 'en', NOW);
+    Object.values(report.summary).filter((v): v is number => typeof v === 'number').forEach((n) => expect(Number.isFinite(n)).toBe(true));
+    expect(Number.isFinite(report.tax.netTaxBalance)).toBe(true);
+    expect(Number.isFinite(report.breakdowns.unpaidBalance)).toBe(true);
+  });
+
+  it('full multi-dataset calculation is consistent', () => {
+    const invs = [
+      invoice({ id: 'a', status: 'paid', amount: 1000, tva_amount: 200, tva_rate: '20%', client_id: 'c1', issue_date: '2026-06-05' }),
+      invoice({ id: 'c', status: 'paid', amount: 300, tva_amount: 30, tva_rate: '10%', client_id: 'c2', issue_date: '2026-06-20' }),
+    ];
+    const exps = [expense({ id: 'x', amount: 400, category: 'Office', tva_amount: 80, tva_rate: '20%', date: '2026-06-05' })];
+    const cls = [client({ id: 'c1' }), client({ id: 'c2', name: 'Bob Ltd' })];
+    const ords = [order({ id: 'o1', total: 250, status: 'completed', order_date: '2026-06-05' })];
+    const report = buildAnalyticsReport(invs, exps, ords, cls, 'all_time', undefined, undefined, 'USD', 'en', NOW);
+    const s = report.summary;
+    expect(s.revenueHt).toBe(1300);
+    expect(s.totalExpenses).toBe(400);
+    expect(s.netProfit).toBe(900);
+    expect(s.netProfitMargin).toBeCloseTo(69.23, 1);
+    expect(s.invoiceCount).toBe(2);
+    expect(s.orderCount).toBe(1);
+    expect(report.breakdowns.topClients.length).toBe(2);
+    expect(report.breakdowns.topExpenseCategories.length).toBe(1);
+    Object.values(s).filter((v): v is number => typeof v === 'number').forEach((n) => expect(Number.isFinite(n)).toBe(true));
+    expect(Number.isFinite(report.tax.collectedTotal)).toBe(true);
+    expect(Number.isFinite(report.tax.netTaxBalance)).toBe(true);
+  });
+});
+
