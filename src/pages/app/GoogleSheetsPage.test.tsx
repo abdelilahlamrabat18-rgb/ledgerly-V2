@@ -235,6 +235,69 @@ describe('Import wizard UI', () => {
     expect(screen.getAllByText('-- Skip column --')).toHaveLength(3);
   });
 
+  it('auto-maps Clients columns to correct Ledgerly fields and enables Continue', async () => {
+    const workbook = {
+      SheetNames: ['Clients'],
+      Sheets: {
+        Clients: { __sheetName: 'Clients' },
+      },
+    };
+    mocks.mockXlsxRead.mockReturnValue(workbook);
+    mocks.mockSheetToJson.mockImplementation(() => {
+      return [
+        ['Business Name', 'Contact Person', 'Email', 'Phone', 'Industry', 'Country', 'Status', 'Monthly Recurring', 'Notes'],
+        ['Acme Corporation', 'Jane Doe', 'jane@acme.com', '+1-555-0100', 'Technology', 'USA', 'Active', '5000', 'VIP client'],
+      ];
+    });
+
+    const file = new File([], 'test.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+
+    render(
+      <MemoryRouter>
+        <GoogleSheetsPage />
+      </MemoryRouter>
+    );
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [file] } });
+
+    await waitFor(() => {
+      expect(screen.getByText(/2\. Match Sheets & Columns/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clients' }));
+
+    // All column headers should appear
+    expect(screen.getByText('Business Name')).toBeInTheDocument();
+    expect(screen.getByText('Contact Person')).toBeInTheDocument();
+    expect(screen.getByText('Email')).toBeInTheDocument();
+    expect(screen.getByText('Phone')).toBeInTheDocument();
+    expect(screen.getByText('Industry')).toBeInTheDocument();
+    expect(screen.getByText('Country')).toBeInTheDocument();
+    expect(screen.getByText('Status')).toBeInTheDocument();
+    expect(screen.getByText('Monthly Recurring')).toBeInTheDocument();
+    expect(screen.getByText('Notes')).toBeInTheDocument();
+
+    // Dropdowns are rendered in column order; verify strict 1:1 mapping
+    const selects = screen.getAllByRole('combobox');
+    expect(selects[0]).toHaveValue('name');        // Business Name -> name
+    expect(selects[1]).toHaveValue('');             // Contact Person -> skip
+    expect(selects[2]).toHaveValue('email');        // Email -> email
+    expect(selects[3]).toHaveValue('phone');        // Phone -> phone
+    expect(selects[4]).toHaveValue('company');      // Industry -> company
+    expect(selects[5]).toHaveValue('address');      // Country -> address
+    expect(selects[6]).toHaveValue('');             // Status -> skip (never name)
+    expect(selects[7]).toHaveValue('');             // Monthly Recurring -> skip (never email)
+    expect(selects[8]).toHaveValue('notes');        // Notes -> notes
+
+    // Required field satisfied -> Continue enabled
+    const continueButton = screen.getByText(/Continue to Review & Import/i);
+    expect(continueButton).toBeInTheDocument();
+    expect(continueButton).not.toBeDisabled();
+  });
+
   it('imports all 4 sheets in dependency order and shows import complete', async () => {
     const workbook = {
       SheetNames: ['Guide', 'Dashboard', 'Clients', 'Invoices', 'Expenses', 'Orders'],

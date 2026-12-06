@@ -261,8 +261,8 @@ const HEADER_ALIASES: Partial<Record<EntityName, Record<string, string[]>>> = {
     name: ['name', 'businessname', 'contactperson', 'clientname', 'fullname', 'client'],
     email: ['email', 'emailaddress'],
     phone: ['phone', 'phonenumber', 'mobile'],
-    company: ['company', 'companyname', 'industry', 'country', 'organization', 'location'],
-    address: ['address', 'street', 'address1'],
+    company: ['company', 'companyname', 'industry', 'organization', 'location'],
+    address: ['address', 'street', 'address1', 'country'],
     notes: ['notes', 'note', 'comments'],
   },
   invoices: {
@@ -309,10 +309,14 @@ export function isSummaryReport(headers: string[], rows: string[][]) {
 function autoMapHeaders(headers: string[], target: EntityName) {
   const mapping: Record<string, string> = {};
   const normalizedHeaders = headers.map(h => normalizeHeader(h));
+  const usedHeaderIndices = new Set<number>();
   for (const field of entityFields[target]) {
     const aliases = HEADER_ALIASES[target]?.[field] || [normalizeHeader(field)];
-    const idx = normalizedHeaders.findIndex(h => aliases.includes(h));
-    if (idx >= 0) mapping[field] = headers[idx];
+    const idx = normalizedHeaders.findIndex((h, i) => aliases.includes(h) && !usedHeaderIndices.has(i));
+    if (idx >= 0) {
+      mapping[field] = headers[idx];
+      usedHeaderIndices.add(idx);
+    }
   }
   return mapping;
 }
@@ -863,6 +867,8 @@ export function GoogleSheetsPage() {
     const prev = sheetStates[sheetName]?.mapping ?? {};
     const next = { ...prev };
     if (field) {
+      // Unmap any field that currently claims this header column (column conflict resolution)
+      Object.entries(prev).forEach(([f, h]) => { if (h === header) delete next[f]; });
       next[field] = header;
     } else {
       // Unmapping: remove any field that maps to this header
