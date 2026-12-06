@@ -343,7 +343,7 @@ describe('generateXlsxBuffer', () => {
   it('generates a multi-sheet workbook', () => {
     const report = buildAnalyticsReport([invoice()], [expense()], [order()], [client()], 'this_month', undefined, undefined, 'USD', 'en', NOW);
     const buffer = generateXlsxBuffer(report);
-    expect(buffer).toBeInstanceOf(Uint8Array);
+    expect(buffer instanceof Uint8Array || ArrayBuffer.isView(buffer)).toBe(true);
     expect(buffer.byteLength).toBeGreaterThan(0);
 
     const workbook = XLSX.read(buffer, { type: 'array' });

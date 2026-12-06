@@ -33,23 +33,11 @@ describe('Paddle initialization readiness', () => {
     vi.restoreAllMocks();
     resetPaddleState();
     (globalThis as any).window = undefined;
-    (globalThis as any).document = {
-      querySelector: () => null,
-      head: { appendChild: () => {} },
-      createElement: () => ({
-        async: true,
-        onload: null,
-        onerror: null,
-        addEventListener: () => {},
-        src: '',
-      }),
-    };
   });
 
   afterEach(() => {
     resetPaddleState();
     delete (globalThis as any).window;
-    delete (globalThis as any).document;
     vi.unstubAllEnvs();
   });
 
@@ -80,10 +68,6 @@ describe('Paddle initialization readiness', () => {
     const openMock = vi.fn();
     (globalThis as any).window = {
       Paddle: { Initialize: initMock, Checkout: { open: openMock } },
-    };
-    (globalThis as any).document = {
-      querySelector: () => null,
-      head: { appendChild: () => {} },
     };
 
     const ready = await ensurePaddleInitialized(testEnv);
@@ -130,10 +114,6 @@ describe('Paddle initialization readiness', () => {
     const openMock = vi.fn();
     (globalThis as any).window = {
       Paddle: { Initialize: vi.fn(), Checkout: { open: openMock } },
-    };
-    (globalThis as any).document = {
-      querySelector: () => null,
-      head: { appendChild: () => {} },
     };
 
     const result = await openPaddleCheckout(

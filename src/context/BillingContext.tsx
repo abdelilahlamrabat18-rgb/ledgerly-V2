@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -25,6 +26,7 @@ interface BillingContextValue {
   state: BillingState | null;
   entitlement: Entitlement;
   loading: boolean;
+  refreshing: boolean;
   error: string | null;
   trialActive: boolean;
   hasCoreAccess: boolean;
@@ -58,36 +60,50 @@ export function BillingProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [providerConfigured, setProviderConfigured] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const hasLoadedRef = useRef(false);
 
   const refresh = useCallback(async () => {
     if (isDemo) {
-      // Demo mode intentionally does NOT grant real paid entitlements.
-      // It is a local preview only.
       setState(null);
       setEntitlement(DEFAULT_ENTITLEMENT);
       setProviderConfigured(false);
       setError(null);
       setLoading(false);
+      setRefreshing(false);
+      hasLoadedRef.current = true;
       return;
     }
     if (!user || authLoading) {
       setLoading(false);
+      setRefreshing(false);
       return;
     }
-    setLoading(true);
+    const isInitialLoad = !hasLoadedRef.current;
+    if (isInitialLoad) {
+      setLoading(true);
+      setRefreshing(false);
+    } else {
+      setRefreshing(true);
+      setLoading(false);
+    }
     setError(null);
     try {
       const result = await fetchBillingState();
       setState(result);
       setEntitlement(evaluateEntitlement(result.trial));
       setProviderConfigured(normalizeProviderApiKeyPresent(result.providerApiKeyPresent));
+      hasLoadedRef.current = true;
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to load billing state.';
       setError(message);
-      setState(null);
-      setEntitlement(DEFAULT_ENTITLEMENT);
+      if (isInitialLoad) {
+        setState(null);
+        setEntitlement(DEFAULT_ENTITLEMENT);
+      }
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [user, authLoading, isDemo]);
 
@@ -135,6 +151,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
     state,
     entitlement,
     loading,
+    refreshing,
     error,
     trialActive: isTrialing(entitlement),
     hasCoreAccess: hasCoreAccess(entitlement),
@@ -144,7 +161,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
     trialDaysRemaining,
     refresh,
     startTrial,
-  }), [state, entitlement, loading, error, providerConfigured, trialEnd, trialDaysRemaining, refresh, startTrial]);
+  }), [state, entitlement, loading, refreshing, error, providerConfigured, trialEnd, trialDaysRemaining, refresh, startTrial]);
 
   return <BillingContext.Provider value={value}>{children}</BillingContext.Provider>;
 }
