@@ -19,6 +19,12 @@ const ENTITY_OPTIONS: { value: EntityName; label: string; keyFields: string[] }[
 
 const ENTITY_IMPORT_ORDER: EntityName[] = ['clients', 'invoices', 'expenses', 'orders'];
 
+// Sheet names that are helper/reference sheets and should be skipped during import.
+const HELPER_SHEETS = new Set([
+  'guide', 'dashboard', 'lists', 'summary', 'read me', 'instructions', 'overview',
+  'instructions & guide', 'readme', 'template', 'read me first',
+]);
+
 const MAX_ROWS = 5000;
 const MAX_BYTES = 10 * 1024 * 1024;
 const ACCEPT = '.csv,.xlsx,.xls,.json';
@@ -221,7 +227,7 @@ function normalizeHeader(value: string) {
   return String(value || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
 }
 
-function isSummaryReport(headers: string[], rows: string[][]) {
+export function isSummaryReport(headers: string[], rows: string[][]) {
   const firstHeader = normalizeHeader(headers[0] || '');
   if (firstHeader === 'ledgerlydemoworkspace' || firstHeader === 'summary' || firstHeader === 'report') return true;
   if (!rows.length) return false;
@@ -269,6 +275,24 @@ function detectBestEntity(headers: string[]): EntityName {
     }
   }
   return best;
+}
+
+/**
+ * Detect entity type from a sheet name. A sheet named "Invoices" or "Invoice"
+ * maps to the invoices entity, "Clients" → clients, etc. Returns null when the
+ * sheet name is a known helper/reference sheet (Guide, Dashboard, Lists, etc.)
+ * or doesn't match any entity.
+ */
+export function detectEntityFromSheetName(sheetName: string): EntityName | null {
+  const lower = String(sheetName || '').trim().toLowerCase();
+  if (HELPER_SHEETS.has(lower)) return null;
+  for (const option of ENTITY_OPTIONS) {
+    if (lower === option.value || lower === option.label.toLowerCase()) return option.value;
+    // Also match singular forms (e.g. "Invoice" → "invoices")
+    if (lower === option.value.slice(0, -1)) return option.value;
+    if (lower === option.label.toLowerCase().slice(0, -1)) return option.value;
+  }
+  return null;
 }
 
 function getMappingCompleteness(target: EntityName, headers: string[], mapping: Record<string, string>) {
@@ -667,13 +691,53 @@ export function GoogleSheetsPage() {
     if (parsed.rows.length > MAX_ROWS) {
       throw new Error(`This file has more than ${MAX_ROWS.toLocaleString()} data rows. Split it into smaller imports.`);
     }
-    const bestTarget = detectBestEntity(parsed.headers);
-    const nextMapping = autoMapHeaders(parsed.headers, bestTarget);
-    const saved = loadSavedMapping(bestTarget);
-    for (const field of entityFields[bestTarget]) {
+
+    // Determine target entity: prefer sheet-name-based detection for workbook sheets,
+    // falling back to header-based detection. Single-file imports (CSV/JSON) always
+    // use header-based detection since there is no sheet name.
+    let targetEntity: EntityName;
+    if (sheetName) {
+      const fromName = detectEntityFromSheetName(sheetName);
+      if (fromName === null) {
+        // Helper/reference sheet (Guide, Dashboard, Lists, etc.) — skip it.
+        const newSheetState: SheetState = {
+          headers: parsed.headers,
+          rows: parsed.rows,
+          targetEntity: 'clients',
+          mapping: {},
+          included: false,
+          hygieneSummary: null,
+          mappingCompleteness: null,
+          duplicateCount: 0,
+          structuralWarning: 'Helper sheet skipped (no data to import).',
+          imported: false,
+          importedCount: 0,
+        };
+        updateSheetState(sheetName, newSheetState);
+        if (selectedSheet === sheetName) {
+          setHeaders(parsed.headers);
+          setRows(parsed.rows);
+          setImportTarget('clients');
+          setMapping({});
+          setMappingCompleteness(null);
+          setStructuralWarning(newSheetState.structuralWarning);
+          setHygieneSummary(null);
+          setDuplicateCount(0);
+        }
+        toast(`Skipped helper sheet "${sheetName}".`);
+        return;
+      }
+      targetEntity = fromName;
+    } else {
+      targetEntity = detectBestEntity(parsed.headers);
+    }
+
+    const nextMapping = autoMapHeaders(parsed.headers, targetEntity);
+    const saved = loadSavedMapping(targetEntity);
+    for (const field of entityFields[targetEntity]) {
       if (!nextMapping[field] && saved[field] && parsed.headers.includes(saved[field])) nextMapping[field] = saved[field];
     }
-    const completeness = getMappingCompleteness(bestTarget, parsed.headers, nextMapping);
+    const completeness = getMappingCompleteness(targetEntity, parsed.headers, nextMapping);
     const warning = isSummaryReport(parsed.headers, parsed.rows)
       ? 'This looks like a summary report rather than a data table. Please upload a flat table sheet (such as Clients, Invoices, Expenses, or Orders) or upload the full .xlsx workbook.'
       : null;
@@ -683,7 +747,7 @@ export function GoogleSheetsPage() {
       const newSheetState: SheetState = {
         headers: parsed.headers,
         rows: parsed.rows,
-        targetEntity: bestTarget,
+        targetEntity,
         mapping: nextMapping,
         included: !warning, // Auto-include if not a summary report
         hygieneSummary: null,
@@ -699,7 +763,7 @@ export function GoogleSheetsPage() {
       if (selectedSheet === sheetName) {
         setHeaders(parsed.headers);
         setRows(parsed.rows);
-        setImportTarget(bestTarget);
+        setImportTarget(targetEntity);
         setMapping(nextMapping);
         setMappingCompleteness(completeness);
         setStructuralWarning(warning);
@@ -708,7 +772,7 @@ export function GoogleSheetsPage() {
       }
     } else {
       // Single file (CSV, JSON): use legacy state
-      setImportTarget(bestTarget);
+      setImportTarget(targetEntity);
       setMapping(nextMapping);
       setMappingCompleteness(completeness);
       setHeaders(parsed.headers);
@@ -782,64 +846,41 @@ export function GoogleSheetsPage() {
         if (!wb.SheetNames.length) throw new Error('This workbook has no sheets.');
         setWorkbook(wb);
         setSheetNames(wb.SheetNames);
-        
-        // Parse all sheets and initialize their states
-        const initialStates: Record<string, SheetState> = {};
+
+        // Parse all sheets and initialize their states via applyParsed (applies
+        // sheet-name-based entity detection and skips helper sheets).
         for (const sheetName of wb.SheetNames) {
           try {
             const parsed = parseSheet(wb, sheetName, format.toUpperCase());
-            const bestTarget = detectBestEntity(parsed.headers);
-            const nextMapping = autoMapHeaders(parsed.headers, bestTarget);
-            const saved = loadSavedMapping(bestTarget);
-            for (const field of entityFields[bestTarget]) {
-              if (!nextMapping[field] && saved[field] && parsed.headers.includes(saved[field])) nextMapping[field] = saved[field];
-            }
-            const completeness = getMappingCompleteness(bestTarget, parsed.headers, nextMapping);
-            const warning = isSummaryReport(parsed.headers, parsed.rows)
-              ? 'This looks like a summary report rather than a data table. Please upload a flat table sheet (such as Clients, Invoices, Expenses, or Orders) or upload the full .xlsx workbook.'
-              : null;
-            
-            initialStates[sheetName] = {
-              headers: parsed.headers,
-              rows: parsed.rows,
-              targetEntity: bestTarget,
-              mapping: nextMapping,
-              included: !warning,
-              hygieneSummary: null,
-              mappingCompleteness: completeness,
-              duplicateCount: 0,
-              structuralWarning: warning,
-              imported: false,
-              importedCount: 0,
-            };
+            applyParsed(parsed, `${file.name} (${sheetName})`, sheetName);
           } catch {
             // If a sheet fails to parse, mark it as excluded
-            initialStates[sheetName] = {
-              headers: [],
-              rows: [],
-              targetEntity: 'clients',
-              mapping: {},
-              included: false,
-              hygieneSummary: null,
-              mappingCompleteness: null,
-              duplicateCount: 0,
-              structuralWarning: 'Could not read this sheet.',
-              imported: false,
-              importedCount: 0,
-            };
+            setSheetStates(prev => ({
+              ...prev,
+              [sheetName]: {
+                headers: [],
+                rows: [],
+                targetEntity: 'clients',
+                mapping: {},
+                included: false,
+                hygieneSummary: null,
+                mappingCompleteness: null,
+                duplicateCount: 0,
+                structuralWarning: 'Could not read this sheet.',
+                imported: false,
+                importedCount: 0,
+              },
+            }));
           }
         }
-        setSheetStates(initialStates);
-        
-        // Auto-select the first non-summary sheet
+
+        // Auto-select the first non-helper, non-warning sheet
         const auto = wb.SheetNames.find(name => {
-          const state = initialStates[name];
+          const state = sheetStates[name];
           return state && !state.structuralWarning;
         }) || wb.SheetNames[0];
-        
+
         if (auto) {
-          const match = ENTITY_OPTIONS.find((o) => o.value === auto.toLowerCase() || o.label.toLowerCase() === auto.toLowerCase());
-          if (match) setImportTarget(match.value);
           loadWorkbookSheet(wb, auto, format, file.name);
         }
       }
@@ -1293,6 +1334,8 @@ export function GoogleSheetsPage() {
       if (result.totalImported > 0) {
         toast(`Imported ${result.totalImported} row(s) across ${result.results.length} tab(s).`, 'success');
         window.dispatchEvent(new Event('ledgerly:data-updated'));
+        navigate('/app');
+        setTimeout(() => window.dispatchEvent(new Event('ledgerly:data-updated')), 150);
       } else {
         toast('No valid rows were imported. Check your mapping and data.', 'error');
       }
