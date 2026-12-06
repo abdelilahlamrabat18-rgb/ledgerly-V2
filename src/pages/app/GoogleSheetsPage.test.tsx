@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 const mocks = vi.hoisted(() => ({
@@ -39,8 +39,19 @@ vi.mock('../../context/PreferencesContext', () => ({
   }),
 }));
 
+vi.mock('../../context/NotificationContext', () => ({
+  useNotifications: () => ({ recordUsage: vi.fn() }),
+}));
+
 vi.mock('xlsx', () => ({
   __esModule: true,
+  read: mocks.mockXlsxRead,
+  utils: {
+    sheet_to_json: mocks.mockSheetToJson,
+    encode_cell: vi.fn(),
+    encode_range: vi.fn(),
+  },
+  write: vi.fn(),
   default: {
     read: mocks.mockXlsxRead,
     utils: {
@@ -55,6 +66,7 @@ vi.mock('xlsx', () => ({
 import {
   detectEntityFromSheetName,
   isSummaryReport,
+  GoogleSheetsPage,
 } from './GoogleSheetsPage';
 
 describe('detectEntityFromSheetName', () => {
@@ -142,5 +154,107 @@ describe('multi-sheet workbook entity routing', () => {
     Object.entries(routing).forEach(([sheet, expected]) => {
       expect(detectEntityFromSheetName(sheet)).toBe(expected);
     });
+  });
+});
+
+describe('multi-sheet workbook: Automation_Agency_Tracker_SAMPLE.xlsx', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.mockListEntity.mockResolvedValue([]);
+    mocks.mockCreateEntitiesBatch.mockResolvedValue([]);
+  });
+
+  it('maps each sheet to its own entity and marks all 4 ready to import', async () => {
+    const workbook = {
+      SheetNames: ['Guide', 'Dashboard', 'Clients', 'Invoices', 'Expenses', 'Orders'],
+      Sheets: {
+        Guide: { __sheetName: 'Guide' },
+        Dashboard: { __sheetName: 'Dashboard' },
+        Clients: { __sheetName: 'Clients' },
+        Invoices: { __sheetName: 'Invoices' },
+        Expenses: { __sheetName: 'Expenses' },
+        Orders: { __sheetName: 'Orders' },
+      },
+    };
+    mocks.mockXlsxRead.mockReturnValue(workbook);
+    mocks.mockSheetToJson.mockImplementation((ws: any) => {
+      const name = ws.__sheetName;
+      const data: Record<string, unknown[][]> = {
+        Guide: [['Section', 'Content'], ['Welcome', 'Guide content']],
+        Dashboard: [['Metric', 'Value'], ['Total Revenue', '10000']],
+        Clients: [
+          ['Business Name', 'Contact Person', 'Email', 'Phone', 'Industry', 'Country', 'Status', 'Notes'],
+          ['Acme Corporation', 'Jane Doe', 'jane@acme.com', '+1-555-0100', 'Technology', 'USA', 'Active', 'VIP client'],
+        ],
+        Invoices: [
+          ['Invoice ID', 'Client', 'Total', 'Issue Date', 'Due Date', 'Payment Status'],
+          ['INV-1001', 'Acme Corporation', '2500.00', '2024-01-15', '2024-02-14', 'paid'],
+        ],
+        Expenses: [
+          ['Description', 'Vendor', 'Category', 'Amount', 'Date', 'Method'],
+          ['Adobe Creative Cloud', 'Adobe', 'Software', '599.88', '2024-01-10', 'card'],
+        ],
+        Orders: [
+          ['Order ID', 'Service', 'Client', 'Price', 'Order Date', 'Status'],
+          ['ORD-001', 'Website Redesign', 'Acme Corporation', '5000.00', '2024-01-20', 'completed'],
+        ],
+      };
+      return data[name] || [];
+    });
+
+    const file = new File([], 'Automation_Agency_Tracker_SAMPLE.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+
+    render(
+      <MemoryRouter>
+        <GoogleSheetsPage />
+      </MemoryRouter>
+    );
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [file] } });
+
+    // Wait for async file processing to complete
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Clients' })).toBeInTheDocument();
+    });
+
+    // All sheets should appear as pills
+    expect(screen.getByRole('button', { name: 'Guide' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Dashboard' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Clients' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Invoices' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Expenses' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Orders' })).toBeInTheDocument();
+
+    // Auto-selected sheet should be Clients (first non-helper), previewing Clients data
+    expect(screen.getByText('Business Name', { selector: 'th' })).toBeInTheDocument();
+    expect(screen.getByText('Acme Corporation')).toBeInTheDocument();
+    // Guide content should NOT be visible in the preview
+    expect(screen.queryByText('Section')).not.toBeInTheDocument();
+    expect(screen.queryByText('Welcome')).not.toBeInTheDocument();
+
+    // All 4 entity sheets should be ready to import
+    await waitFor(() => {
+      expect(screen.getByText('Import All Ready Sheets (4)')).toBeInTheDocument();
+    });
+
+    // Clicking Invoices tab should show Invoices data, not Clients or Guide
+    fireEvent.click(screen.getByRole('button', { name: 'Invoices' }));
+    expect(screen.getByText('Invoice ID', { selector: 'th' })).toBeInTheDocument();
+    expect(screen.getByText('INV-1001')).toBeInTheDocument();
+    expect(screen.queryByText('Business Name', { selector: 'th' })).not.toBeInTheDocument();
+
+    // Clicking Expenses tab should show Expenses data
+    fireEvent.click(screen.getByRole('button', { name: 'Expenses' }));
+    expect(screen.getByText('Description', { selector: 'th' })).toBeInTheDocument();
+    expect(screen.getByText('Adobe Creative Cloud')).toBeInTheDocument();
+
+    // Clicking Orders tab should show Orders data
+    fireEvent.click(screen.getByRole('button', { name: 'Orders' }));
+    expect(screen.getByText('Order ID', { selector: 'th' })).toBeInTheDocument();
+    expect(screen.getByText('Price', { selector: 'th' })).toBeInTheDocument();
+    expect(screen.getByText('ORD-001')).toBeInTheDocument();
   });
 });

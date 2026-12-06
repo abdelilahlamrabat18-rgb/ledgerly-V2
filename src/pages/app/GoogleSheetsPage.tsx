@@ -228,6 +228,46 @@ function normalizeHeader(value: string) {
   return String(value || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
 }
 
+// Common header variations that map to Ledgerly entity fields.
+// Keys are entity fields; values are accepted normalized header forms.
+const HEADER_ALIASES: Partial<Record<EntityName, Record<string, string[]>>> = {
+  clients: {
+    name: ['name', 'businessname', 'contactperson', 'clientname', 'fullname', 'client'],
+    email: ['email', 'emailaddress'],
+    phone: ['phone', 'phonenumber', 'mobile'],
+    company: ['company', 'companyname', 'industry', 'country', 'organization', 'location'],
+    address: ['address', 'street', 'address1'],
+    notes: ['notes', 'note', 'comments'],
+  },
+  invoices: {
+    invoice_number: ['invoice_number', 'invoiceid', 'invoicenumber', 'invoice', 'invno', 'invoice #'],
+    amount: ['amount', 'total', 'subtotal', 'grandtotal', 'invoiceamount'],
+    client_name: ['client_name', 'client', 'clientname', 'customername', 'clientfullname', 'billto'],
+    client_id: ['client_id', 'clientid'],
+    status: ['status', 'paymentstatus', 'payment_status', 'invoicestatus'],
+    issue_date: ['issue_date', 'issuedate', 'dateissued', 'invoicedate'],
+    due_date: ['due_date', 'duedate', 'datedue'],
+    notes: ['notes', 'note', 'comments'],
+  },
+  expenses: {
+    description: ['description', 'vendor', 'item', 'expensedescription', 'expense'],
+    category: ['category', 'expensecategory'],
+    amount: ['amount', 'expenseamount', 'cost'],
+    date: ['date', 'expensedate', 'transactiondate'],
+    notes: ['notes', 'note', 'comments'],
+  },
+  orders: {
+    product: ['product', 'orderid', 'order_id', 'service', 'description', 'item', 'productname', 'ordername'],
+    total: ['total', 'amount', 'price', 'grandtotal', 'ordertotal', 'lineamount'],
+    quantity: ['quantity', 'qty'],
+    status: ['status', 'orderstatus'],
+    order_date: ['order_date', 'orderdate', 'date', 'orderdate'],
+    client_name: ['client_name', 'client', 'clientname', 'customername'],
+    client_id: ['client_id', 'clientid'],
+    notes: ['notes', 'note', 'comments'],
+  },
+};
+
 export function isSummaryReport(headers: string[], rows: string[][]) {
   const firstHeader = normalizeHeader(headers[0] || '');
   if (firstHeader === 'ledgerlydemoworkspace' || firstHeader === 'summary' || firstHeader === 'report') return true;
@@ -244,8 +284,8 @@ function autoMapHeaders(headers: string[], target: EntityName) {
   const mapping: Record<string, string> = {};
   const normalizedHeaders = headers.map(h => normalizeHeader(h));
   for (const field of entityFields[target]) {
-    const normalizedField = normalizeHeader(field);
-    const idx = normalizedHeaders.findIndex(h => h === normalizedField);
+    const aliases = HEADER_ALIASES[target]?.[field] || [normalizeHeader(field)];
+    const idx = normalizedHeaders.findIndex(h => aliases.includes(h));
     if (idx >= 0) mapping[field] = headers[idx];
   }
   return mapping;
@@ -688,7 +728,7 @@ export function GoogleSheetsPage() {
     toast('Workbook cleared. Upload a new file to start importing.', 'success');
   }
 
-  function applyParsed(parsed: { headers: string[]; rows: string[][] }, sourceLabel: string, sheetName?: string) {
+  function applyParsed(parsed: { headers: string[]; rows: string[][] }, sourceLabel: string, sheetName?: string, forcePreview = false) {
     if (!parsed.headers.length) throw new Error('This file has no header row. Add column headers and try again.');
     if (parsed.rows.length > MAX_ROWS) {
       throw new Error(`This file has more than ${MAX_ROWS.toLocaleString()} data rows. Split it into smaller imports.`);
@@ -716,7 +756,7 @@ export function GoogleSheetsPage() {
           importedCount: 0,
         };
         updateSheetState(sheetName, newSheetState);
-        if (selectedSheet === sheetName) {
+        if (forcePreview || selectedSheet === sheetName) {
           setHeaders(parsed.headers);
           setRows(parsed.rows);
           setImportTarget('clients');
@@ -762,7 +802,7 @@ export function GoogleSheetsPage() {
       updateSheetState(sheetName, newSheetState);
       
       // If this is the selected sheet, update the live preview
-      if (selectedSheet === sheetName) {
+      if (forcePreview || selectedSheet === sheetName) {
         setHeaders(parsed.headers);
         setRows(parsed.rows);
         setImportTarget(targetEntity);
@@ -790,7 +830,9 @@ export function GoogleSheetsPage() {
     try {
       const parsed = parseSheet(wb, sheet, format.toUpperCase());
       setSelectedSheet(sheet);
-      applyParsed(parsed, `${name} (${sheet})`, sheet);
+      // forcePreview=true ensures live preview is set even though selectedSheet
+      // state is stale within this synchronous handler.
+      applyParsed(parsed, `${name} (${sheet})`, sheet, true);
     } catch (err) {
       setHeaders(null);
       setRows([]);
@@ -851,9 +893,14 @@ export function GoogleSheetsPage() {
 
         // Parse all sheets and initialize their states via applyParsed (applies
         // sheet-name-based entity detection and skips helper sheets).
+        // Keep local parsed results so auto-selection does not depend on the
+        // still-stale sheetStates state (React batches the setSheetStates calls
+        // above, so sheetStates is not yet updated at this point).
+        const parsedResults: Array<{ sheetName: string; parsed: { headers: string[]; rows: string[][] } }> = [];
         for (const sheetName of wb.SheetNames) {
           try {
             const parsed = parseSheet(wb, sheetName, format.toUpperCase());
+            parsedResults.push({ sheetName, parsed });
             applyParsed(parsed, `${file.name} (${sheetName})`, sheetName);
           } catch {
             // If a sheet fails to parse, mark it as excluded
@@ -876,11 +923,14 @@ export function GoogleSheetsPage() {
           }
         }
 
-        // Auto-select the first non-helper, non-warning sheet
-        const auto = wb.SheetNames.find(name => {
-          const state = sheetStates[name];
-          return state && !state.structuralWarning;
-        }) || wb.SheetNames[0];
+        // Auto-select the first operational sheet that is not a helper/reference
+        // sheet (Guide, Dashboard, etc.) and not a summary report. Use local
+        // parsedResults because sheetStates is still stale from the batched
+        // updates above. Fall back to the first sheet if nothing matches.
+        const auto = parsedResults.find(({ sheetName, parsed }) => {
+          const fromName = detectEntityFromSheetName(sheetName);
+          return fromName !== null && !isSummaryReport(parsed.headers, parsed.rows);
+        })?.sheetName || wb.SheetNames.find((name) => detectEntityFromSheetName(name) !== null) || wb.SheetNames[0];
 
         if (auto) {
           loadWorkbookSheet(wb, auto, format, file.name);
