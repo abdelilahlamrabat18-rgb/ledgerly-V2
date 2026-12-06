@@ -10,6 +10,7 @@ import {
   generateJsonContent,
   generateXlsxBuffer,
 } from '../src/lib/analyticsEngine';
+import { computeTVA, tvaRatePercent } from '../src/lib/tva';
 
 const NOW = new Date('2026-06-15T12:00:00Z');
 
@@ -498,6 +499,98 @@ describe('buildAnalyticsReport empty / single-dataset / multi-dataset resilience
     Object.values(s).filter((v): v is number => typeof v === 'number').forEach((n) => expect(Number.isFinite(n)).toBe(true));
     expect(Number.isFinite(report.tax.collectedTotal)).toBe(true);
     expect(Number.isFinite(report.tax.netTaxBalance)).toBe(true);
+  });
+});
+
+describe('tvaRatePercent invalid rates', () => {
+  it('returns 0 for null or undefined rate', () => {
+    expect(tvaRatePercent(null)).toBe(0);
+    expect(tvaRatePercent(undefined)).toBe(0);
+  });
+
+  it('returns 0 for empty string rate', () => {
+    expect(tvaRatePercent('' as any)).toBe(0);
+  });
+
+  it('returns 0 for invalid rate string that is not a number', () => {
+    expect(tvaRatePercent('abc%' as any)).toBe(0);
+    expect(tvaRatePercent('foo' as any)).toBe(0);
+  });
+
+  it('returns the percent for valid rates', () => {
+    expect(tvaRatePercent('20%')).toBe(20);
+    expect(tvaRatePercent('0%')).toBe(0);
+    expect(tvaRatePercent('10%')).toBe(10);
+  });
+});
+
+describe('computeTVA invalid amounts', () => {
+  it('returns zeros for NaN amount', () => {
+    const result = computeTVA(Number.NaN, '20%');
+    expect(result.ht).toBe(0);
+    expect(result.tva).toBe(0);
+    expect(result.ttc).toBe(0);
+    expect(Number.isFinite(result.tva)).toBe(true);
+    expect(Number.isFinite(result.ttc)).toBe(true);
+  });
+
+  it('returns zeros for Infinity amount', () => {
+    const result = computeTVA(Infinity, '20%');
+    expect(result.ht).toBe(0);
+    expect(result.tva).toBe(0);
+    expect(result.ttc).toBe(0);
+  });
+
+  it('clamps negative amounts to zero', () => {
+    const result = computeTVA(-500, '20%');
+    expect(result.ht).toBe(0);
+    expect(result.tva).toBe(0);
+    expect(result.ttc).toBe(0);
+  });
+
+  it('computes correct TVA for valid amounts', () => {
+    const result = computeTVA(1000, '20%');
+    expect(result.ht).toBe(1000);
+    expect(result.tva).toBe(200);
+    expect(result.ttc).toBe(1200);
+  });
+});
+
+describe('buildAnalyticsReport invalid TVA rates never produce NaN', () => {
+  it('paid invoices with invalid tva_rate produce finite tax values', () => {
+    const badInvoices = [
+      invoice({ id: 'a', status: 'paid', amount: 1000, tva_rate: 'abc%' as any, issue_date: '2026-06-05' }),
+      invoice({ id: 'b', status: 'paid', amount: 500, tva_rate: null, issue_date: '2026-06-10' }),
+      invoice({ id: 'c', status: 'paid', amount: 300, tva_rate: 'xyz' as any, issue_date: '2026-06-20' }),
+    ];
+    const report = buildAnalyticsReport(badInvoices, [], [], [], 'this_month', undefined, undefined, 'USD', 'en', NOW);
+    expect(Number.isFinite(report.summary.revenueHt)).toBe(true);
+    expect(Number.isFinite(report.summary.revenueTtc)).toBe(true);
+    expect(Number.isFinite(report.tax.collectedTotal)).toBe(true);
+    expect(Number.isFinite(report.tax.deductibleTotal)).toBe(true);
+    expect(Number.isFinite(report.tax.netTaxBalance)).toBe(true);
+    expect(Number.isFinite(report.summary.netProfit)).toBe(true);
+    expect(Number.isFinite(report.summary.netProfitMargin)).toBe(true);
+    report.tax.byRate.forEach((b) => {
+      expect(Number.isFinite(b.collected)).toBe(true);
+      expect(Number.isFinite(b.deductible)).toBe(true);
+    });
+  });
+
+  it('expenses with invalid tva_rate produce finite tax values', () => {
+    const badExpenses = [
+      expense({ id: 'x', amount: 400, category: 'Office', tva_rate: 'bad%' as any, date: '2026-06-05' }),
+      expense({ id: 'y', amount: 100, category: 'Office', tva_rate: null, date: '2026-06-10' }),
+    ];
+    const report = buildAnalyticsReport([], badExpenses, [], [], 'this_month', undefined, undefined, 'USD', 'en', NOW);
+    expect(Number.isFinite(report.summary.totalExpenses)).toBe(true);
+    expect(Number.isFinite(report.tax.collectedTotal)).toBe(true);
+    expect(Number.isFinite(report.tax.deductibleTotal)).toBe(true);
+    expect(Number.isFinite(report.tax.netTaxBalance)).toBe(true);
+    report.tax.byRate.forEach((b) => {
+      expect(Number.isFinite(b.collected)).toBe(true);
+      expect(Number.isFinite(b.deductible)).toBe(true);
+    });
   });
 });
 

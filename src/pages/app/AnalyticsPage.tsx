@@ -132,11 +132,6 @@ export function AnalyticsPage() {
     return periodInvoices.filter((inv) => inv.status === invoiceStatusFilter);
   }, [periodInvoices, invoiceStatusFilter]);
 
-  const filteredExpenses = useMemo(() => {
-    if (orderStatusFilter === 'all') return periodExpenses;
-    return periodExpenses.filter((exp) => exp.category?.toLowerCase() === orderStatusFilter);
-  }, [periodExpenses, orderStatusFilter]);
-
   const revenueDelta = summary.revenueDeltaPercent;
   const expenseDelta = summary.expenseDeltaPercent;
   const breakEven = breakEvenRevenue(breakEvenState.fixedCosts, breakEvenState.marginPercent);

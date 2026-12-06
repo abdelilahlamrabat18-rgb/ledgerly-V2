@@ -4,11 +4,12 @@ export const TVA_RATES: TVARate[] = ['0%', '5%', '7%', '10%', '14%', '15%', '19%
 
 export function tvaRatePercent(rate: TVARate | null | undefined): number {
   if (!rate) return 0;
-  return Number(rate.replace('%', ''));
+  const n = Number(rate.replace('%', ''));
+  return Number.isFinite(n) ? n : 0;
 }
 
 export function computeTVA(amount: number, rate: TVARate | null | undefined): { ht: number; tva: number; ttc: number } {
-  const ht = Math.max(0, amount);
+  const ht = Number.isFinite(amount) ? Math.max(0, amount) : 0;
   const percent = tvaRatePercent(rate);
   const tva = Math.round((ht * percent) / 100 * 100) / 100;
   const ttc = Math.round((ht + tva) * 100) / 100;
