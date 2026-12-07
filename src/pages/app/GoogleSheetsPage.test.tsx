@@ -40,7 +40,7 @@ vi.mock('../../context/PreferencesContext', () => ({
 }));
 
 vi.mock('../../context/NotificationContext', () => ({
-  useNotifications: () => ({ recordUsage: vi.fn() }),
+  useNotifications: () => ({ recordUsage: vi.fn(), getUsage: () => ({ monthlyImportedRows: 0, month: '2026-01' }) }),
 }));
 
 vi.mock('xlsx', () => ({

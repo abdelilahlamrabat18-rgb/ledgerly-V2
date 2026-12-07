@@ -569,7 +569,7 @@ export function GoogleSheetsPage() {
   const { toast } = useToast();
   const { user } = useAuth();
   const { getVendorCategory, setVendorCategory } = usePreferences();
-  const { recordUsage } = useNotifications();
+  const { recordUsage, getUsage } = useNotifications();
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -1080,6 +1080,20 @@ export function GoogleSheetsPage() {
       setImportError('No sheets are ready to import. Map required fields for at least one sheet.');
       return;
     }
+
+    // Monthly imported row limit enforcement
+    const incomingRows = readySheetNames.reduce((sum, name) => {
+      const s = sheetStates[name];
+      return sum + (s?.rows?.length ?? 0);
+    }, 0);
+    const usage = getUsage();
+    const currentMonthRows = usage.monthlyImportedRows ?? 0;
+    const planLimit = 1500; // Starter plan limit
+    if (currentMonthRows + incomingRows > planLimit) {
+      setImportError(`Monthly import limit exceeded: ${currentMonthRows} / ${planLimit} rows used this month. Upgrade to Pro for higher limits.`);
+      return;
+    }
+
     setImportStep('review');
     setImportError(null);
     setImportResult(null);
