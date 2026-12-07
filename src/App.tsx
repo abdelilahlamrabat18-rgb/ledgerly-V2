@@ -28,6 +28,7 @@ const ExpensesPage = lazy(() => import('./pages/app/ExpensesPage').then((module)
 const OrdersPage = lazy(() => import('./pages/app/OrdersPage').then((module) => ({ default: module.OrdersPage })));
 const GoogleSheetsPage = lazy(() => import('./pages/app/GoogleSheetsPage').then((module) => ({ default: module.GoogleSheetsPage })));
 const BillingPage = lazy(() => import('./pages/app/BillingPage').then((module) => ({ default: module.BillingPage })));
+const TrialExpiredPage = lazy(() => import('./pages/app/TrialExpiredPage').then((module) => ({ default: module.TrialExpiredPage })));
 const SettingsPage = lazy(() => import('./pages/app/SettingsPage').then((module) => ({ default: module.SettingsPage })));
 
 function RouteLoading() {
@@ -53,11 +54,7 @@ function CoreRoute() {
 
   // Paywall: block access when trial expired or unpaid
   if (!hasCoreAccess && !isDemo) {
-    return (
-      <AppShell>
-        <PaywallGate entitlement={entitlement} trialDaysRemaining={trialDaysRemaining} onUpgrade={() => navigate('/app/billing')} />
-      </AppShell>
-    );
+    return <Navigate to="/app/billing-locked" replace />;
   }
 
   // If trial expired and not on billing page, show the upgrade prompt
@@ -114,6 +111,7 @@ export default function App() {
       </Route>
       <Route element={<ProtectedRoute />}>
         <Route path="/app/billing" element={<BillingPage />} />
+        <Route path="/app/billing-locked" element={<TrialExpiredPage />} />
         <Route path="/app/settings" element={<SettingsPage />} />
       </Route>
       <Route element={<CoreRoute />}>

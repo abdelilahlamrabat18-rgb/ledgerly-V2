@@ -140,27 +140,32 @@ export function generateBillingNotifications(
   const notifications: Notification[] = [];
   const now = new Date().toISOString();
 
-  // Trial ending soon (<= 3 days remaining, still active)
-  if (trialActive && trialDaysRemaining !== null && trialDaysRemaining <= 3 && trialDaysRemaining > 0) {
-    if (!dismissedIds.has(`billing:trial-ending:${userId}`)) {
+  // Trial ending soon (<= 2 days remaining, still active) — 2-day pre-expiration notification
+  if (trialActive && trialDaysRemaining !== null && trialDaysRemaining <= 2 && trialDaysRemaining >= 0) {
+    const daySuffix = trialDaysRemaining === 0
+      ? 'today'
+      : trialDaysRemaining === 1
+        ? 'tomorrow'
+        : `${trialDaysRemaining} days`;
+    if (!dismissedIds.has(`billing:trial-ending-2d:${userId}`)) {
       notifications.push({
-        id: `billing:trial-ending:${userId}`,
+        id: `billing:trial-ending-2d:${userId}`,
         category: 'billing',
         priority: 'high',
         title: 'Trial ending soon',
-        message: `Your free trial ends in ${trialDaysRemaining} day${trialDaysRemaining > 1 ? 's' : ''}. Upgrade to keep using all features.`,
+        message: `Your 14-day free trial ends in ${daySuffix} — complete payment to avoid workspace interruption.`,
         read: false,
         dismissed: false,
         actionUrl: '/billing',
-        actionLabel: 'Upgrade now',
+        actionLabel: 'Complete payment',
         createdAt: now,
         dynamic: true,
       });
     }
   }
 
-  // Trial expired (0 days remaining)
-  if (trialActive && trialDaysRemaining === 0) {
+  // Trial expired (0 days remaining or trial_expired entitlement)
+  if ((trialActive && trialDaysRemaining === 0) || entitlement === 'trial_expired') {
     if (!dismissedIds.has(`billing:trial-expired:${userId}`)) {
       notifications.push({
         id: `billing:trial-expired:${userId}`,

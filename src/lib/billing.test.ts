@@ -25,7 +25,7 @@ describe('evaluateEntitlement', () => {
   });
 
   it('expires a trialing entitlement once the trial end has passed', () => {
-    expect(evaluateEntitlement({ entitlement: 'trialing', trial_end: PAST })).toBe('expired');
+    expect(evaluateEntitlement({ entitlement: 'trialing', trial_end: PAST })).toBe('trial_expired');
   });
 
   it('treats a missing trial end as expired, not as active', () => {
@@ -183,7 +183,7 @@ describe('provider identity vs API-key presence', () => {
 
   it('entitlement behavior is unchanged when the API key is absent', () => {
     expect(evaluateEntitlement({ entitlement: 'trialing', trial_end: FUTURE })).toBe('trialing');
-    expect(evaluateEntitlement({ entitlement: 'trialing', trial_end: PAST })).toBe('expired');
+    expect(evaluateEntitlement({ entitlement: 'trialing', trial_end: PAST })).toBe('trial_expired');
     expect(hasCoreAccess('no_provider')).toBe(false);
     expect(isPaid('trialing')).toBe(false);
   });

@@ -41,7 +41,7 @@ const userId = 'test-user-1';
 const dismissedSet = new Set<string>();
 
 describe('generateBillingNotifications', () => {
-  it('generates trial ending soon alert (<= 3 days)', () => {
+  it('generates trial ending soon alert (<= 2 days)', () => {
     const notifications = generateBillingNotifications(
       true, // trialActive
       2, // trialDaysRemaining
@@ -50,7 +50,7 @@ describe('generateBillingNotifications', () => {
       dismissedSet,
       userId
     );
-    const trialEnding = notifications.find((n) => n.id === `billing:trial-ending:${userId}`);
+    const trialEnding = notifications.find((n) => n.id === `billing:trial-ending-2d:${userId}`);
     expect(trialEnding).toBeDefined();
     expect(trialEnding?.category).toBe('billing');
     expect(trialEnding?.priority).toBe('high');

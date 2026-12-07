@@ -16,7 +16,8 @@ export type Entitlement =
   | 'cancelled'
   | 'expired'
   | 'unpaid'
-  | 'no_provider';
+  | 'no_provider'
+  | 'trial_expired';
 
 export interface BillingRecord {
   entitlement: Entitlement;
@@ -86,7 +87,7 @@ export function evaluateEntitlement(record: BillingRecord | null | undefined): E
     case 'trialing': {
       const remaining = msUntil(record.trial_end);
       if (remaining === null) return 'expired';
-      return remaining > 0 ? 'trialing' : 'expired';
+      return remaining > 0 ? 'trialing' : 'trial_expired';
     }
     case 'active':
       return 'active';
