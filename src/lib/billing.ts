@@ -114,17 +114,14 @@ export function evaluateEntitlement(record: BillingRecord | null | undefined): E
  * Determines whether the current entitlement grants client-side navigation
  * to core Ledgerly features.
  *
- * 'no_provider' is intentionally included so route guards do not lock the
- * UI during development or before a billing row exists. This is a NAVIGATION
- * convenience only: it does NOT grant server-side entitlement, and the
- * Google Sheets Edge Function enforces its own independent check that
- * rejects 'no_provider' (see supabase/functions/google-sheets/index.ts).
+ * 'no_provider' is NOT included: when no valid trial or active subscription
+ * exists, the user must not gain unrestricted paid access. Legitimate 14-day
+ * trial access is preserved via the 'trialing' entitlement.
  */
 export function hasCoreAccess(entitlement: Entitlement | string): boolean {
   return (
     entitlement === 'trialing' ||
-    entitlement === 'active' ||
-    entitlement === 'no_provider'
+    entitlement === 'active'
   );
 }
 

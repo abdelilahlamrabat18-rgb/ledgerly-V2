@@ -79,9 +79,9 @@ describe('evaluateEntitlement', () => {
 });
 
 describe('hasCoreAccess', () => {
-  it('permits navigation for trialing, active, and no_provider', () => {
-    const granted: Array<Entitlement | string> = ['trialing', 'active', 'no_provider'];
-    const denied: Array<Entitlement | string> = ['past_due', 'cancelled', 'expired', 'unpaid'];
+  it('permits navigation for trialing and active only', () => {
+    const granted: Array<Entitlement | string> = ['trialing', 'active'];
+    const denied: Array<Entitlement | string> = ['past_due', 'cancelled', 'expired', 'unpaid', 'no_provider'];
     granted.forEach((state) => expect(hasCoreAccess(state)).toBe(true));
     denied.forEach((state) => expect(hasCoreAccess(state)).toBe(false));
   });
@@ -184,7 +184,7 @@ describe('provider identity vs API-key presence', () => {
   it('entitlement behavior is unchanged when the API key is absent', () => {
     expect(evaluateEntitlement({ entitlement: 'trialing', trial_end: FUTURE })).toBe('trialing');
     expect(evaluateEntitlement({ entitlement: 'trialing', trial_end: PAST })).toBe('expired');
-    expect(hasCoreAccess('no_provider')).toBe(true);
+    expect(hasCoreAccess('no_provider')).toBe(false);
     expect(isPaid('trialing')).toBe(false);
   });
 });

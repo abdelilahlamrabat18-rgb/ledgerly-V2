@@ -20,8 +20,8 @@ const corsHeaders: Record<string, string> = {
 
 /**
  * Provider API-key presence is operational environment state, not a per-user
- * subscription property. It is derived here from the presence of the Lemon
- * Squeezy API key in the Edge Function's secret environment.
+ * subscription property. It is derived here from the presence of the Paddle
+ * API key in the Edge Function's secret environment.
  *
  * This intentionally does NOT depend on any user row, so a brand-new user
  * with no subscription record still sees the correct value.
@@ -33,7 +33,7 @@ const corsHeaders: Record<string, string> = {
  * No secret values are returned to the frontend — only a boolean.
  */
 function isProviderApiKeyPresent(): boolean {
-  return Boolean(Deno.env.get('LEMON_SQUEEZY_API_KEY'));
+  return Boolean(Deno.env.get('PADDLE_API_KEY'));
 }
 
 function json(body: unknown, status = 200): Response {

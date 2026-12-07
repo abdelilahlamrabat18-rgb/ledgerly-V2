@@ -37,7 +37,7 @@ describe('billing-state edge function', () => {
     // It must be computed independently of the trial row so a brand-new user
     // with no subscription record still sees the correct value.
     expect(fn).toMatch(/isProviderApiKeyPresent/);
-    expect(fn).toMatch(/LEMON_SQUEEZY_API_KEY/);
+    expect(fn).toMatch(/PADDLE_API_KEY/);
   });
 
   it('returns providerApiKeyPresent as a safe boolean in all three response shapes', () => {
@@ -54,8 +54,8 @@ describe('billing-state edge function', () => {
     // The presence flag is a boolean only. The API key is read server-side
     // via Deno.env.get and must never be interpolated into a response payload
     // or logged to stdout where a client could see it.
-    expect(fn).not.toMatch(/Deno\.env\.get\(['"]LEMON_SQUEEZY_API_KEY['"]\)[^;]*\+[^;]*json/);
-    expect(fn).not.toMatch(/console\.(log|error|debug)\([^)]*LEMON_SQUEEZY_API_KEY/);
+    expect(fn).not.toMatch(/Deno\.env\.get\(['"]PADDLE_API_KEY['"]\)[^;]*\+[^;]*json/);
+    expect(fn).not.toMatch(/console\.(log|error|debug)\([^)]*PADDLE_API_KEY/);
   });
 
   it('trial creation is independent of provider configuration', () => {
