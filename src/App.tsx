@@ -8,6 +8,7 @@ import { TrialExpiredPrompt } from './components/TrialExpiredPrompt';
 import { TrialNoticeBanner, PaywallGate } from './components/shared/TrialNoticeBanner';
 import { ProtectedRoute } from './components/routes/ProtectedRoute';
 import { NotificationProvider } from './context/NotificationContext';
+import { WorkspacePresetProvider } from './context/WorkspacePresetContext';
 
 const LandingPage = lazy(() => import('./pages/LandingPage').then((module) => ({ default: module.LandingPage })));
 const PrivacyPage = lazy(() => import('./pages/PrivacyPage').then((module) => ({ default: module.PrivacyPage })));
@@ -94,8 +95,9 @@ export default function App() {
   return (
     <PreferencesProvider>
       <NotificationProvider>
-        <LanguageDirection />
-        <LazyBoundary>
+        <WorkspacePresetProvider>
+          <LanguageDirection />
+          <LazyBoundary>
           <Routes>
       <Route path="/" element={<LandingPage />} />
       <Route path="/privacy" element={<PrivacyPage />} />
@@ -130,6 +132,7 @@ export default function App() {
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
       </LazyBoundary>
+        </WorkspacePresetProvider>
       </NotificationProvider>
     </PreferencesProvider>
   );
