@@ -1,22 +1,12 @@
-import { Activity, ArrowLeftRight, BriefcaseBusiness, FileSpreadsheet, FileText, LayoutDashboard, LogOut, Package, Receipt, Settings, X, AlertTriangle, ChevronRight } from 'lucide-react';
+import { Activity, ArrowLeftRight, BriefcaseBusiness, FileSpreadsheet, FileText, LayoutDashboard, LogOut, Package, Receipt, Settings, X } from 'lucide-react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useBilling } from '../../context/BillingContext';
 import { useToast } from '../../context/ToastContext';
 import { usePreferences } from '../../context/PreferencesContext';
+import { useWorkspacePreset } from '../../context/WorkspacePresetContext';
 import { initials } from '../../lib/utils';
 import { LedgerlyLockup } from '../../components/LedgerlyLockup';
-
-const navItems = [
-  { to: '/app', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/app/transactions', label: 'Transactions', icon: ArrowLeftRight },
-  { to: '/app/analytics', label: 'Analytics', icon: Activity },
-  { to: '/app/clients', label: 'Clients', icon: BriefcaseBusiness },
-  { to: '/app/invoices', label: 'Invoices', icon: FileText },
-  { to: '/app/expenses', label: 'Expenses', icon: Receipt },
-  { to: '/app/orders', label: 'Orders', icon: Package },
-  { to: '/app/google-sheets', label: 'Data Import', icon: FileSpreadsheet },
-];
 
 function getTrialMessage(language: string, days: number | null, isExpired: boolean): string {
   if (isExpired) {
@@ -38,11 +28,22 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   const { user, signOut, isDemo, displayName } = useAuth();
   const { trialActive, isPaid, trialDaysRemaining, trialEnd } = useBilling();
   const { language } = usePreferences();
+  const { preset } = useWorkspacePreset();
   const { toast } = useToast();
   const navigate = useNavigate();
   const name = isDemo ? 'Demo workspace' : displayName;
   const isTrialExpired = trialEnd !== null && trialDaysRemaining === 0;
   const trialMessage = getTrialMessage(language, trialDaysRemaining, isTrialExpired);
+  const navItems = [
+    { to: '/app', label: 'Dashboard', icon: LayoutDashboard, end: true },
+    { to: '/app/transactions', label: 'Transactions', icon: ArrowLeftRight },
+    { to: '/app/analytics', label: 'Analytics', icon: Activity },
+    { to: '/app/clients', label: preset.entityLabels.clientsPlural, icon: BriefcaseBusiness },
+    { to: '/app/invoices', label: 'Invoices', icon: FileText },
+    { to: '/app/expenses', label: 'Expenses', icon: Receipt },
+    { to: '/app/orders', label: preset.entityLabels.ordersPlural, icon: Package },
+    { to: '/app/google-sheets', label: 'Data Import', icon: FileSpreadsheet },
+  ];
   async function handleSignOut() {
     const result = await signOut();
     if (result.error) toast(result.error.message, 'error');

@@ -1,13 +1,17 @@
 import { Bell, Building2, Check, Globe, LockKeyhole, Mail, MapPin, UserRound } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useAuth } from '../../context/AuthContext';
-import { usePreferences } from '../../context/PreferencesContext';
 import { useToast } from '../../context/ToastContext';
+import { usePreferences } from '../../context/PreferencesContext';
+import { useAuth } from '../../context/AuthContext';
+import { useWorkspacePreset } from '../../context/WorkspacePresetContext';
+import { INDUSTRY_PRESETS } from '../../config/industryPresets';
+import type { IndustryPresetId } from '../../config/industryPresets';
 
 export function SettingsPage() {
   const { user, isDemo, displayName, profile, profileLoading, profileError, updateProfile } = useAuth();
   const { currency, language, setCurrency, setLanguage, supportedCurrencies, supportedLanguages } = usePreferences();
   const { toast } = useToast();
+  const { preset, presetId, setPresetId } = useWorkspacePreset();
   const [name, setName] = useState(displayName === 'Welcome' ? '' : displayName);
   const [businessName, setBusinessName] = useState(profile?.business_name || '');
   const [ice, setIce] = useState(profile?.ice || '');
@@ -50,12 +54,12 @@ export function SettingsPage() {
     else toast('Settings saved.');
   }
 
-  const filteredCurrencies = supportedCurrencies.filter(code => {
+  const filteredCurrencies = supportedCurrencies.filter((code: string) => {
     const displayName = new Intl.DisplayNames(language, { type: 'currency' }).of(code) || code;
     return code.toLowerCase().includes(currencySearch.toLowerCase()) || displayName.toLowerCase().includes(currencySearch.toLowerCase());
   });
 
-  const currentLang = supportedLanguages.find(l => l.code === language) || supportedLanguages[0];
+  const currentLang = supportedLanguages.find((l: { code: string }) => l.code === language) || supportedLanguages[0];
   const currencyDisplayName = new Intl.DisplayNames(language, { type: 'currency' }).of(currency) || currency;
 
   return (
@@ -135,7 +139,7 @@ export function SettingsPage() {
                         onChange={(e) => setCurrencySearch(e.target.value)}
                         style={{ width: '100%', padding: '8px 10px', border: '1px solid #e8ebf1', borderRadius: 6, fontSize: 12, marginBottom: 8, outline: 'none' }}
                       />
-                      {filteredCurrencies.map(code => {
+                      {filteredCurrencies.map((code: string) => {
                         const displayName = new Intl.DisplayNames(language, { type: 'currency' }).of(code) || code;
                         return (
                           <button
@@ -156,7 +160,7 @@ export function SettingsPage() {
                 <div className="settings-row-icon"><Globe size={14} /></div>
                 <div className="settings-row-copy"><strong>Language</strong><span>Interface language and formatting.</span></div>
                 <select className="filter-select" value={language} onChange={(e) => setLanguage(e.target.value as 'en' | 'fr' | 'ar')} style={{ minWidth: 180 }}>
-                  {supportedLanguages.map(lang => <option key={lang.code} value={lang.code}>{lang.nativeName} ({lang.name})</option>)}
+                  {supportedLanguages.map((lang: { code: string; nativeName: string; name: string }) => <option key={lang.code} value={lang.code}>{lang.nativeName} ({lang.name})</option>)}
                 </select>
               </div>
               <div className="settings-row">
@@ -178,6 +182,47 @@ export function SettingsPage() {
           </div>
         </section>
       </div>
+      <section className="card" style={{ marginTop: 18 }}>
+        <div className="card-header">
+          <div>
+            <h2 className="card-title">Workspace Industry Preset</h2>
+            <p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>Choose how Ledgerly labels your entities and adapts workspace copy to your business model.</p>
+          </div>
+          <Building2 size={17} color="#9ba5b3" />
+        </div>
+        <div style={{ padding: 20, display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
+          {(Object.keys(INDUSTRY_PRESETS) as IndustryPresetId[]).map((id) => {
+            const p = INDUSTRY_PRESETS[id];
+            const active = presetId === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => { setPresetId(id); toast(`Workspace preset updated to ${p.name}.`); }}
+                style={{
+                  textAlign: 'left',
+                  padding: 16,
+                  borderRadius: 10,
+                  border: active ? '2px solid #F2652F' : '1px solid #e8ebf1',
+                  background: active ? '#fff7f3' : '#fff',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                  <span style={{ fontSize: 10, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '.06em', color: active ? '#F2652F' : '#9aa4b2', background: active ? '#fde8e0' : '#f1f3f6', padding: '2px 6px', borderRadius: 4 }}>{p.badge}</span>
+                  <strong style={{ fontSize: 13, color: '#1A1714' }}>{p.name}</strong>
+                  {active && <Check size={14} color="#F2652F" style={{ marginLeft: 'auto' }} />}
+                </div>
+                <p style={{ margin: '0 0 8px', fontSize: 11, color: '#718096', lineHeight: 1.4 }}>{p.description}</p>
+                <p style={{ margin: 0, fontSize: 10, color: '#9aa4b2' }}>
+                  {p.entityLabels.clientsPlural} · {p.entityLabels.ordersPlural} · {p.entityLabels.invoicesPlural}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </section>
       <section className="card" style={{ marginTop: 18 }}>
         <div className="card-header">
           <div>
