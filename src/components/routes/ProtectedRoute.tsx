@@ -10,15 +10,23 @@ export function ProtectedRoute() {
   const navigate = useNavigate();
   const needsOnboarding = useOnboardingNeeded(profile);
 
+  // Check if onboarding was skipped (persisted in localStorage)
+  const skippedKey = `ledgerly:onboarding-skipped:${user?.id ?? 'demo'}`;
+  const wasSkipped = (() => {
+    try { return localStorage.getItem(skippedKey) === 'true'; } catch { return false; }
+  })();
+
   if (loading || profileLoading) return <RouteLoading />;
   if (!user && !isDemo) return <Navigate to="/login" state={{ from: location.pathname }} replace />;
 
-  // Always allow access to billing and settings even during onboarding
-  // so users are never trapped and can always upgrade or complete setup.
   const isBillingOrSettings = location.pathname === '/app/billing' || location.pathname === '/app/settings';
 
-  if (!isDemo && needsOnboarding && !isBillingOrSettings) {
-    return <CountryCurrencyOnboarding onComplete={() => navigate('/app/billing')} />;
+  if (!isDemo && needsOnboarding && !wasSkipped && !isBillingOrSettings) {
+    return <CountryCurrencyOnboarding onComplete={() => {
+      // Persist skip so it doesn't re-trigger
+      try { localStorage.setItem(skippedKey, 'true'); } catch { /* ignore */ }
+      navigate(location.pathname, { replace: true });
+    }} />;
   }
 
   return <AppShell><Outlet /></AppShell>;

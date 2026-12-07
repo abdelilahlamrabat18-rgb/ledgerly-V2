@@ -66,8 +66,8 @@ describe('ProtectedRoute allows billing access during onboarding', () => {
     expect(protectedRoute).toMatch(/useNavigate/);
   });
 
-  it('navigates to /app/billing on onComplete', () => {
-    expect(protectedRoute).toMatch(/navigate\([^)]*app\/billing/);
+  it('navigates to the target route on onComplete (not /app/billing)', () => {
+    expect(protectedRoute).toMatch(/navigate\(location\.pathname/);
   });
 
   it('always allows /app/billing regardless of onboarding state', () => {

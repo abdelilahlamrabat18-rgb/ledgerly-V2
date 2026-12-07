@@ -89,7 +89,7 @@ const COUNTRIES: CountryOption[] = [
 ];
 
 export function CountryCurrencyOnboarding({ onComplete }: { onComplete: () => void }) {
-  const { profile, updateProfile } = useAuth();
+  const { profile, updateProfile, user } = useAuth();
   const { setCurrency, language } = usePreferences();
   const { toast } = useToast();
   const [country, setCountry] = useState<string>('');
@@ -126,6 +126,14 @@ export function CountryCurrencyOnboarding({ onComplete }: { onComplete: () => vo
       <p style={{ margin: 4, color: '#9aa4b2', fontSize: 11 }}>{t('Applied to invoices and expenses when no rate is specified.', 'Applique aux factures et depenses quand aucun taux n est specifie.', 'يتم تطبيقه على الفواتير والنفقات عندما لا يتم تحديد معدل.')}</p>
     </div>
   ) : null;
+
+const handleSkip = () => {
+    try {
+      const userId = user?.id ?? 'demo';
+      localStorage.setItem(`ledgerly:onboarding-skipped:${userId}`, 'true');
+    } catch { /* ignore */ }
+    onComplete();
+  };
 
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -185,7 +193,7 @@ export function CountryCurrencyOnboarding({ onComplete }: { onComplete: () => vo
             <option value="CAD">CAD – Canadian Dollar</option>
           </select></label>
         </div>
-        <div className="form-actions"><button type="button" className="button button-secondary" onClick={onComplete}>{t('Skip for now', 'Passer pour linstant', 'تجاوز في الوقت الحالي')}</button><button className="button button-primary" disabled={saving || !country || !currency}>{saving ? 'Saving…' : <><Check size={14} /> {t('Continue', 'Continuer', 'متابعة')}</>}</button></div>
+        <div className="form-actions"><button type="button" className="button button-secondary" onClick={handleSkip}>{t('Skip for now', 'Passer pour linstant', 'تجاوز في الوقت الحالي')}</button><button className="button button-primary" disabled={saving || !country || !currency}>{saving ? 'Saving…' : <><Check size={14} /> {t('Continue', 'Continuer', 'متابعة')}</>}</button></div>
       </form>
     </Modal>
   );
