@@ -1,8 +1,15 @@
+const FORMULA_DANGEROUS = /^[=+\-@\t\r]/;
+
 export function toCSV<T extends Record<string, unknown>>(rows: T[], headers: { key: keyof T | string; label: string }[]): string {
-  const escape = (value: unknown) => {
+  const sanitize = (value: unknown) => {
     if (value === null || value === undefined) return '';
     const str = String(value);
-    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+    if (FORMULA_DANGEROUS.test(str)) return `'${str}`;
+    return str;
+  };
+  const escape = (value: unknown) => {
+    const str = sanitize(value);
+    if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
       return `"${str.replace(/"/g, '""')}"`;
     }
     return str;

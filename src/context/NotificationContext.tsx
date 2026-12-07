@@ -141,14 +141,16 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   }, [userId]);
 
   const markAllAsRead = useCallback(() => {
-    setNotifications((current) => current.map((n) => ({ ...n, read: true })));
-    const allIds = notifications.map((n) => n.id);
-    setPersisted((p) => {
-      const newRead = allIds.filter((id) => !p.readIds.includes(id));
-      if (newRead.length === 0) return p;
-      return { ...p, readIds: [...p.readIds, ...newRead] };
+    setNotifications((current) => {
+      const allIds = current.map((n) => n.id);
+      setPersisted((p) => {
+        const newRead = allIds.filter((id) => !p.readIds.includes(id));
+        if (newRead.length === 0) return p;
+        return { ...p, readIds: [...p.readIds, ...newRead] };
+      });
+      return current.map((n) => ({ ...n, read: true }));
     });
-  }, [notifications]);
+  }, []);
 
   const recordUsage = useCallback((rows: number) => {
     const next = incrementUsage(userId, rows);
