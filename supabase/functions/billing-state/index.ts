@@ -134,7 +134,33 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return json({ ok: false, error: 'Unknown billing action.' }, 400);
   }
 
-  // GET: read-only safe projection.
+  // GET: read-only safe projection. Auto-create trial from user.created_at if none exists.
+  // Derive trial_ends_at from user.created_at + 14 days (server-anchored, not client-modifiable).
+  const { data: existingSub } = await admin
+    .from('subscriptions')
+    .select('user_id')
+    .eq('user_id', userData.user.id)
+    .maybeSingle();
+
+  if (!existingSub) {
+    const createdAt = userData.user.created_at;
+    const trialStart = createdAt ? new Date(createdAt) : new Date();
+    const trialEnd = new Date(trialStart.getTime() + 14 * 24 * 60 * 60 * 1000);
+    await admin.from('subscriptions').upsert(
+      {
+        user_id: userData.user.id,
+        entitlement: 'trialing',
+        trial_start: trialStart.toISOString(),
+        trial_end: trialEnd.toISOString(),
+        provider: 'paddle',
+        plan: 'starter',
+        plan_price_cents: 1500,
+        currency: 'USD',
+      },
+      { onConflict: 'user_id' },
+    );
+  }
+
   return readBillingState(admin, userData.user.id);
 });
 

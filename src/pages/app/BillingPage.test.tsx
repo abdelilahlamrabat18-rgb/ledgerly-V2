@@ -61,11 +61,6 @@ describe('BillingPage', () => {
     expect(screen.queryByRole('button', { name: /retry/i })).not.toBeNull();
   });
 
-  it('renders a visible no-record notice when there is no trial', () => {
-    renderPage();
-    expect(screen.queryByText(/No billing record found yet/i)).not.toBeNull();
-  });
-
   it('renders trial details when a trial is present', () => {
     billingMock.state = {
       ok: true,

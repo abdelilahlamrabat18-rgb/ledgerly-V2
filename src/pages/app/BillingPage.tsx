@@ -81,11 +81,6 @@ export function BillingPage() {
           </div>
         </div>
       )}
-      {!error && !trial && !loading && (
-        <div className="notice" style={{ marginBottom: 18 }}>
-          No billing record found yet. Start a free 14-day trial to unlock core features.
-        </div>
-      )}
       {isDemo && <div className="notice" style={{ marginBottom: 18 }}>Demo mode is a local preview. It cannot start a real trial or accept payment.</div>}
 
       <section className="card" style={{ padding: 20, marginBottom: 18 }}>
