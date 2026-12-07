@@ -78,7 +78,7 @@ describe('BillingPage', () => {
       },
     } as BillingState;
     renderPage();
-    expect(screen.queryByText(/Trial active/i)).not.toBeNull();
-    expect(screen.queryByText(/Upgrade to Pro/i)).not.toBeNull();
+    expect(screen.queryByText(/Free Trial Active/i)).not.toBeNull();
+    expect(screen.getAllByText(/Upgrade to Pro/i).length).toBeGreaterThan(0);
   });
 });

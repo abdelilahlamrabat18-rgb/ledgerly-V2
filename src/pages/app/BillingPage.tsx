@@ -14,7 +14,7 @@ import {
 export function BillingPage() {
   const { isDemo } = useAuth();
   const { user } = useAuth();
-  const { state, loading, error, hasCoreAccess, refresh } = useBilling();
+  const { state, loading, error, hasCoreAccess, refresh, trialDaysRemaining } = useBilling();
   const [paddleReady, setPaddleReady] = useState<boolean>(isPaddleInitialized());
   const [paddleInitializing, setPaddleInitializing] = useState<boolean>(isPaddleInitializing());
   const [paddleError, setPaddleError] = useState<string | null>(getPaddleInitError());
@@ -171,28 +171,55 @@ export function BillingPage() {
       </section>
 
       <section className="card" style={{ padding: 20, marginBottom: 18 }}>
-        <div className="card-header"><div><h2 className="card-title">Start your 14-day trial</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>No card required. Cancel anytime.</p></div></div>
+        <div className="card-header"><div><h2 className="card-title">Subscription</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>Manage your plan and payment.</p></div></div>
         <div style={{ padding: '3px 20px 12px' }}>
-          <p style={{ margin: 0, color: '#667385', fontSize: 12, lineHeight: 1.6 }}>
-            Start a free 14-day trial on the Starter monthly plan (${plan.monthlyPrice.toFixed(2)}/month) through Paddle checkout. Cancel anytime.
-          </p>
-          <div style={{ marginTop: 14 }}>
-            <button
-              className="button button-primary"
-              style={{ fontSize: 11, padding: '10px 16px' }}
-              disabled={isDemo || !paddleReady || (trial?.entitlement === 'trialing')}
-              onClick={() => void openPaddleTrial()}
-            >
-              {trial?.entitlement === 'trialing' ? 'Trial active' : 'Start free trial'}
-            </button>
-            <span style={{ marginLeft: 10, color: '#9aa4b2', fontSize: 10 }}>
-              {paddleInitializing
-                ? 'Initializing payment provider…'
-                : paddleReady
-                  ? 'Paddle checkout ready.'
-                  : 'Payment provider not yet configured.'}
-            </span>
-          </div>
+          {trial?.entitlement === 'trialing' && (
+            <div>
+              <p style={{ margin: 0, color: '#667385', fontSize: 12, lineHeight: 1.6 }}>
+                Free Trial Active — {trialDaysRemaining ?? 0} days left. Your 14-day trial ends on {trial?.trialEnd ? new Date(trial.trialEnd).toLocaleDateString() : 'soon'}.
+              </p>
+              <div style={{ marginTop: 14, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button className="button button-primary" style={{ fontSize: 11, padding: '10px 16px' }} disabled={isDemo || !paddleReady} onClick={() => void openPaddleTrial()}>
+                  Subscribe to Starter (${plan.monthlyPrice.toFixed(2)}/mo)
+                </button>
+                <button className="button button-secondary" style={{ fontSize: 11, padding: '10px 16px' }} disabled={isDemo || !paddleReady} onClick={() => void openPaddleUpgrade()}>
+                  Upgrade to Pro
+                </button>
+              </div>
+            </div>
+          )}
+          {trial?.entitlement === 'trial_expired' && (
+            <div>
+              <p style={{ margin: 0, color: '#c53030', fontSize: 12, lineHeight: 1.6, fontWeight: 600 }}>
+                Your 14-day free trial has ended.
+              </p>
+              <div style={{ marginTop: 14, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button className="button button-primary" style={{ fontSize: 11, padding: '10px 16px' }} disabled={isDemo || !paddleReady} onClick={() => void openPaddleTrial()}>
+                  Pay Now — Starter (${plan.monthlyPrice.toFixed(2)}/mo)
+                </button>
+                <button className="button button-secondary" style={{ fontSize: 11, padding: '10px 16px' }} disabled={isDemo || !paddleReady} onClick={() => void openPaddleUpgrade()}>
+                  Pay Now — Pro
+                </button>
+              </div>
+            </div>
+          )}
+          {trial?.entitlement === 'active' && (
+            <div>
+              <p style={{ margin: 0, color: '#2db47a', fontSize: 12, lineHeight: 1.6, fontWeight: 600 }}>
+                Active Subscription
+              </p>
+              <p style={{ margin: '4px 0 0', color: '#667385', fontSize: 11 }}>
+                Plan: {plan.name} · ${plan.monthlyPrice.toFixed(2)}/mo
+              </p>
+            </div>
+          )}
+          <span style={{ display: 'block', marginTop: 10, color: '#9aa4b2', fontSize: 10 }}>
+            {paddleInitializing
+              ? 'Initializing payment provider…'
+              : paddleReady
+                ? 'Paddle checkout ready.'
+                : 'Payment provider not yet configured.'}
+          </span>
         </div>
       </section>
 

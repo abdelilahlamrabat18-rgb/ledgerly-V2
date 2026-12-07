@@ -26,7 +26,7 @@ function getTrialMessage(language: string, days: number | null, isExpired: boole
 
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { user, signOut, isDemo, displayName } = useAuth();
-  const { trialActive, isPaid, trialDaysRemaining, trialEnd } = useBilling();
+  const { trialActive, isPaid, trialDaysRemaining, trialEnd, hasCoreAccess } = useBilling();
   const { language } = usePreferences();
   const { preset } = useWorkspacePreset();
   const { toast } = useToast();
@@ -92,7 +92,21 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     )}
     <p className="nav-label">Workspace</p>
     <nav className="nav-list">
-      {navItems.map(({ to, label, icon: Icon, end }) => <NavLink key={to} to={to} end={end} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`} onClick={onClose}><Icon /><span>{label}</span></NavLink>)}
+      {navItems.map(({ to, label, icon: Icon, end }) => {
+  const locked = !hasCoreAccess && !isDemo;
+  return (
+    <NavLink
+      key={to}
+      to={locked ? '/app/billing-locked' : to}
+      end={end}
+      className={({ isActive }) => `nav-item ${isActive ? 'active' : ''} ${locked ? 'locked' : ''}`}
+      onClick={onClose}
+      style={locked ? { opacity: 0.5, pointerEvents: 'none' } : undefined}
+    >
+      <Icon /><span>{label}</span>{locked && <span style={{ marginLeft: 'auto', fontSize: 10 }}>🔒</span>}
+    </NavLink>
+  );
+})}
     </nav>
     <p className="nav-label" style={{ marginTop: 30 }}>Account</p>
     <nav className="nav-list"><NavLink to="/app/billing" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`} onClick={onClose}><Receipt /><span>Billing</span></NavLink><NavLink to="/app/settings" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`} onClick={onClose}><Settings /><span>Settings</span></NavLink></nav>
