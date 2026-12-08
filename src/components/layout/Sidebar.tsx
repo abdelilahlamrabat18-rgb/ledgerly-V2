@@ -51,7 +51,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   return <aside className={`app-sidebar ${open ? 'open' : ''}`}>
     <button className="icon-button mobile-menu" onClick={onClose} aria-label="Close navigation"><X size={20} /></button>
     <div className="brand flex items-center gap-2.5">
-      <LedgerlyLockup size={20} variant="dark" />
+      <LedgerlyLockup size={24} variant="dark" />
     </div>
     {!isDemo && !isPaid && trialEnd !== null && (
       <div className="trial-banner" style={{

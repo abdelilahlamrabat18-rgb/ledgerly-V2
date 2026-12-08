@@ -67,7 +67,7 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
     <header className="topbar">
       <div className="topbar-left">
         <button className="mobile-menu" onClick={onMenu} aria-label="Open navigation"><Menu size={20} /></button>
-        <LedgerlyLockup size={20} variant="light" />
+        <LedgerlyLockup size={24} variant="light" />
         <span className="eyebrow" style={{ margin: 0 }}>{titles[location.pathname] || 'Workspace'}</span>
         <div className="search-box"><Search size={15} /><input aria-label="Search workspace" placeholder="Search anything..." /></div>
       </div>
