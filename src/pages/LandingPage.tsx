@@ -22,7 +22,7 @@ export function LandingPage() {
         <div>
           <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 48, height: 48, borderRadius: 12, background: '#fef3e2', color: '#f59b64', marginBottom: 12 }}><CreditCard size={22} /></div>
           <h3 style={{ fontSize: 16, fontWeight: 600, color: '#1a202c', marginBottom: 6 }}>Transparent billing</h3>
-          <p style={{ fontSize: 13, color: '#718096' }}>Simple pricing at $24/month or $240/year. Cancel anytime, keep your exports.</p>
+          <p style={{ fontSize: 13, color: '#718096' }}>Simple pricing at $15/month or $150/year. Cancel anytime, keep your exports.</p>
         </div>
       </div>
     </section>
