@@ -37,7 +37,7 @@ export const PLAN_CONFIGS: Record<PlanId, PlanConfig> = {
     monthlyPrice: 15,
     annualPrice: 150,
     monthlySavings: 30, // $180/yr monthly vs $150/yr annual
-    priceIdMonthly: 'pri_01m8q359ydggakhy2frwctjz4b',
+    priceIdMonthly: 'pri_01m8q359ydqgakhy2frwctjz4b',
     priceIdAnnual: 'pri_01m8q379eaenwgwvwz1bcchgrn',
     maxWorkspaces: 1,
     maxMonthlyImportedRows: 1500,

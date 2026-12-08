@@ -53,7 +53,7 @@ describe('plan config defaults', () => {
 
 describe('live Paddle price IDs', () => {
   it('starter maps to live monthly and annual price IDs', () => {
-    expect(getPlan('starter').priceIdMonthly).toBe('pri_01m8q359ydggakhy2frwctjz4b');
+    expect(getPlan('starter').priceIdMonthly).toBe('pri_01m8q359ydqgakhy2frwctjz4b');
     expect(getPlan('starter').priceIdAnnual).toBe('pri_01m8q379eaenwgwvwz1bcchgrn');
   });
 
@@ -77,7 +77,7 @@ describe('live Paddle price IDs', () => {
   });
 
   it('defaults unknown plans to starter price IDs', () => {
-    expect(getPlan(undefined).priceIdMonthly).toBe('pri_01m8q359ydggakhy2frwctjz4b');
+    expect(getPlan(undefined).priceIdMonthly).toBe('pri_01m8q359ydqgakhy2frwctjz4b');
     expect(getPlan(undefined).priceIdAnnual).toBe('pri_01m8q379eaenwgwvwz1bcchgrn');
   });
 });
@@ -89,7 +89,7 @@ describe('Start free trial action (starter plan checkout)', () => {
   });
 
   it('the starter plan uses the live monthly price ID for trial checkout', () => {
-    expect(getPlan('starter').priceIdMonthly).toBe('pri_01m8q359ydggakhy2frwctjz4b');
+    expect(getPlan('starter').priceIdMonthly).toBe('pri_01m8q359ydqgakhy2frwctjz4b');
     expect(getPlan('starter').priceIdAnnual).toBe('pri_01m8q379eaenwgwvwz1bcchgrn');
   });
 
