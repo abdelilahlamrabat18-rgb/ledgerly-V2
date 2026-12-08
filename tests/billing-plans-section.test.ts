@@ -75,7 +75,7 @@ describe('Billing tab "See plans" section', () => {
 
   it('passes customer email and customData.userId conditionally on trial checkout', () => {
     expect(billing).toMatch(/customer: \{ email: user\.email \}/);
-    expect(billing).toMatch(/customData: \{ userId: user\.id \}/);
+    expect(billing).toMatch(/customData: \{ user_id: user\.id, userId: user\.id \}/);
   });
 
   it('shows direct payment actions for trialing and expired states', () => {

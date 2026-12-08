@@ -27,7 +27,7 @@ export function BillingPage() {
     await openPaddleCheckout({
       items: [{ priceId: PLAN_CONFIGS.pro.priceIdMonthly, quantity: 1 }],
       ...(user?.email ? { customer: { email: user.email } } : {}),
-      ...(user?.id ? { customData: { userId: user.id } } : {}),
+      ...(user?.id ? { customData: { user_id: user.id, userId: user.id } } : {}),
     });
   };
 
@@ -35,7 +35,7 @@ export function BillingPage() {
     await openPaddleCheckout({
       items: [{ priceId: PLAN_CONFIGS.starter.priceIdMonthly, quantity: 1 }],
       ...(user?.email ? { customer: { email: user.email } } : {}),
-      ...(user?.id ? { customData: { userId: user.id } } : {}),
+      ...(user?.id ? { customData: { user_id: user.id, userId: user.id } } : {}),
     });
   };
 
