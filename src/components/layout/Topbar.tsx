@@ -67,7 +67,10 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
     <header className="topbar">
       <div className="topbar-left">
         <button className="mobile-menu" onClick={onMenu} aria-label="Open navigation"><Menu size={20} /></button>
-        <LedgerlyLockup size={24} variant="light" />
+        <div className="flex items-center gap-2">
+        <img src="/ledgerly-icon-1024.png" alt="Ledgerly" className="h-7 w-7 object-contain" />
+        <span className="font-bold text-neutral-900">Ledgerly</span>
+      </div>
         <span className="eyebrow" style={{ margin: 0 }}>{titles[location.pathname] || 'Workspace'}</span>
         <div className="search-box"><Search size={15} /><input aria-label="Search workspace" placeholder="Search anything..." /></div>
       </div>
