@@ -40,7 +40,7 @@ interface BillingContextValue {
 
 const BillingContext = createContext<BillingContextValue | null>(null);
 
-const DEFAULT_ENTITLEMENT: Entitlement = 'no_provider';
+const DEFAULT_ENTITLEMENT: Entitlement = 'trialing';
 
 function calculateDaysRemaining(trialEnd: string | null): number | null {
   if (!trialEnd) return null;
