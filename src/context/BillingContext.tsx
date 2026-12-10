@@ -91,7 +91,12 @@ export function BillingProvider({ children }: { children: ReactNode }) {
     try {
       const result = await fetchBillingState();
       setState(result);
-      setEntitlement(evaluateEntitlement(result.trial));
+      const founderEmails = (import.meta.env.VITE_FOUNDER_EMAILS || '')
+        .split(',')
+        .map((e: string) => e.trim().toLowerCase())
+        .filter(Boolean);
+      const isFounder = !!user?.email && founderEmails.includes(user.email.toLowerCase());
+      setEntitlement(isFounder ? 'active' : evaluateEntitlement(result.trial));
       setProviderConfigured(normalizeProviderApiKeyPresent(result.providerApiKeyPresent));
       hasLoadedRef.current = true;
     } catch (err) {
