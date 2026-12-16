@@ -43,14 +43,14 @@ function LazyBoundary({ children }: { children: ReactNode }) {
 }
 
 function CoreRoute() {
-  const { user, loading, isDemo } = useAuth();
+  const { user, loading, isDemo, profileLoading } = useAuth();
   const { loading: billingLoading, hasCoreAccess, entitlement, trialEnd, trialDaysRemaining } = useBilling();
   const location = useLocation();
   const navigate = useNavigate();
 
   const isTrialExpired = trialEnd !== null && trialDaysRemaining === 0;
 
-  if (loading || billingLoading) return <RouteLoading />;
+  if (loading || billingLoading || profileLoading) return <RouteLoading />;
   if (!user && !isDemo) return <Navigate to="/login" state={{ from: location.pathname }} replace />;
 
   // Paywall: block access when trial expired or unpaid
@@ -118,6 +118,7 @@ export default function App() {
       </Route>
       <Route element={<CoreRoute />}>
         <Route path="/app" element={<DashboardPage />} />
+        <Route path="/app/dashboard" element={<DashboardPage />} />
         <Route path="/app/transactions" element={<TransactionsPage />} />
         <Route path="/app/analytics" element={<AnalyticsPage />} />
         <Route path="/app/clients" element={<ClientsPage />} />

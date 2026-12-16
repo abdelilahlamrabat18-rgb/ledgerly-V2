@@ -17,8 +17,8 @@ export function LedgerlyLockup({ size = 32, className = '', alt = 'Ledgerly', va
         src={src}
         alt={alt}
         style={{
-          width: size,
-          height: 'auto',
+          width: 'auto',
+          height: size,
           objectFit: 'contain',
           display: 'block',
         }}

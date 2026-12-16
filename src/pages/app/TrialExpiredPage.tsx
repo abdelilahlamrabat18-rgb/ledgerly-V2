@@ -7,7 +7,7 @@ import { useState, useEffect } from 'react';
 
 export function TrialExpiredPage() {
   const { user } = useAuth();
-  const { refresh } = useBilling();
+  const { refresh, hasCoreAccess } = useBilling();
   const navigate = useNavigate();
   const [paddleReady, setPaddleReady] = useState(isPaddleInitialized());
   const [paddleError, setPaddleError] = useState<string | null>(getPaddleInitError());
@@ -34,6 +34,9 @@ export function TrialExpiredPage() {
 
   const handleRefresh = async () => {
     await refresh();
+    if (hasCoreAccess) {
+      navigate('/app/dashboard', { replace: true });
+    }
   };
 
   const handleSignOut = () => {

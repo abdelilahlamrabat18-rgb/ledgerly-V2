@@ -96,7 +96,8 @@ export function BillingProvider({ children }: { children: ReactNode }) {
         .map((e: string) => e.trim().toLowerCase())
         .filter(Boolean);
       const isFounder = !!user?.email && founderEmails.includes(user.email.toLowerCase());
-      setEntitlement(isFounder ? 'active' : evaluateEntitlement(result.trial));
+      const baseEntitlement = result.trial ? evaluateEntitlement(result.trial) : 'trialing';
+      setEntitlement(isFounder ? 'active' : baseEntitlement);
       setProviderConfigured(normalizeProviderApiKeyPresent(result.providerApiKeyPresent));
       hasLoadedRef.current = true;
     } catch (err) {
