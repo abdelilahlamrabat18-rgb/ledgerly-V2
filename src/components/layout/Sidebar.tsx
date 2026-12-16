@@ -16,7 +16,9 @@ function getTrialMessage(language: string, days: number | null, isExpired: boole
       default: return 'Your trial has expired. Upgrade to continue.';
     }
   }
-  if (days === null) return '';
+  if (days === null) {
+    days = 14;
+  }
   switch (language) {
     case 'fr': return `Essai gratuit — ${days} jour${days > 1 ? 's' : ''} restant${days > 1 ? 's' : ''}`;
     case 'ar': return `تجربة مجانية — ${days} ${days === 1 ? 'يوم' : 'أيام'} متبق${days === 1 ? 'ي' : 'ون'}`;
@@ -26,7 +28,7 @@ function getTrialMessage(language: string, days: number | null, isExpired: boole
 
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { user, signOut, isDemo, displayName } = useAuth();
-  const { trialActive, isPaid, trialDaysRemaining, trialEnd, hasCoreAccess } = useBilling();
+  const { trialActive, isPaid, trialDaysRemaining, trialEnd, hasCoreAccess, entitlement } = useBilling();
   const { language } = usePreferences();
   const { preset } = useWorkspacePreset();
   const { toast } = useToast();
@@ -53,7 +55,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     <div className="brand flex items-center gap-2.5">
       <img src="/ledgerly-logo-dark-bg-2400w.png" alt="Ledgerly" className="h-9 w-auto object-contain" />
     </div>
-    {!isDemo && !isPaid && trialEnd !== null && (
+    {!isDemo && entitlement !== 'active' && !isPaid && trialEnd !== null && (
       <div className="trial-banner" style={{
         padding: '10px 12px',
         margin: '0 8px 16px',
