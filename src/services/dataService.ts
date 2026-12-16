@@ -17,6 +17,23 @@ export const entityFields: Record<EntityName, string[]> = {
 
 function toDataError(error: unknown) { return new Error(userFacingError(error)); }
 
+/**
+ * Strip fields that are not real writable columns for the target entity so
+ * remote inserts never fail on unknown columns (e.g. the joined `client`
+ * object) or on client-supplied `id`/`created_at`/`updated_at` (the DB
+ * generates the UUID and timestamps). Keeps only entityFields plus user_id
+ * (which the caller sets to the authenticated user's id for RLS).
+ */
+function sanitizeInsertPayload(entity: EntityName, payload: Record<string, unknown>): Record<string, unknown> {
+  const record: Record<string, unknown> = {};
+  for (const field of entityFields[entity]) {
+    if (Object.prototype.hasOwnProperty.call(payload, field)) {
+      record[field] = payload[field];
+    }
+  }
+  return record;
+}
+
 function requireRemote() {
   if (isDemoMode) return false;
   if (!isSupabaseConfigured) throw new Error(getSupabaseConfigurationIssue() || 'Supabase is not configured.');
@@ -75,7 +92,8 @@ export async function createEntity<T>(entity: EntityName, payload: Record<string
       console.error('[ledgerly][import] missing user id', { table: entity, userIdArg: userId, authUserId: authData?.user?.id, payload });
       throw err;
     }
-    const record = { ...payload, user_id: resolvedUserId };
+    const record = sanitizeInsertPayload(entity, payload);
+    record.user_id = resolvedUserId;
     console.log('[ledgerly][import] inserting', { table: entity, userId: resolvedUserId, payload: record });
     const { data, error } = await supabase.from(entity).insert(record as never).select().single();
     if (error) {
@@ -107,7 +125,10 @@ export async function createEntitiesBatch<T>(entity: EntityName, payloads: Recor
       console.error('[ledgerly][import] missing user id (batch)', { table: entity, userIdArg: userId, authUserId: authData?.user?.id });
       throw err;
     }
-    const records = payloads.map((payload) => ({ ...payload, user_id: resolvedUserId }));
+    const records = payloads.map((payload) => sanitizeInsertPayload(entity, payload));
+    for (const record of records) {
+      record.user_id = resolvedUserId;
+    }
     console.log('[ledgerly][import] batch inserting', { table: entity, userId: resolvedUserId, count: records.length, sample: records[0] ?? null });
     const inserted: T[] = [];
     const chunkSize = 500;

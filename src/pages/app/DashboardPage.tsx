@@ -51,7 +51,8 @@ export function DashboardPage() {
       void expenses.refresh();
       void orders.refresh();
     } catch (err) {
-      toast('Could not load sample data. Please try again.', 'error');
+      console.error('[ledgerly][dashboard] seed sample data failed', err);
+      toast(`Could not load sample data: ${err instanceof Error ? err.message : 'unknown error'}. Please try again.`, 'error');
     } finally {
       setSeeding(false);
     }

@@ -277,6 +277,21 @@ function isSampleId(id: string | undefined): boolean {
   return Boolean(id) && String(id).startsWith(SAMPLE_ID_PREFIX);
 }
 
+/**
+ * Delete previously seeded sample records tracked in localStorage so that
+ * re-seeding is idempotent and never creates duplicates. Does not touch the
+ * active flag or dispatch events (the caller re-seeds and re-dispatches once).
+ */
+async function deleteTrackedSampleRecords(): Promise<void> {
+  const entities: EntityName[] = ['clients', 'invoices', 'expenses', 'orders'];
+  for (const entity of entities) {
+    const ids = sampleIdsOf(entity);
+    for (const id of ids) {
+      try { await deleteEntity(entity, id); } catch {}
+    }
+  }
+}
+
 function sampleIdsOf(entity: EntityName): Set<string> {
   const key = `${SAMPLE_FLAG_KEY}:${entity}`;
   try {
@@ -323,31 +338,54 @@ export async function seedSampleData(userId: string): Promise<Record<EntityName,
     payments: [],
   };
 
+  // Idempotent: clear previously seeded sample records before re-seeding.
+  await deleteTrackedSampleRecords();
+
   // Clients first (invoices/orders reference them).
-  const clients = await createEntitiesBatch<Client>('clients', SAMPLE_CLIENTS.map((c) => ({ ...c, user_id: userId })), userId);
-  created.clients = clients.map((c) => String(c.id));
+  try {
+    const clients = await createEntitiesBatch<Client>('clients', SAMPLE_CLIENTS.map((c) => ({ ...c, user_id: userId })), userId);
+    created.clients = clients.map((c) => String(c.id));
+  } catch (err) {
+    console.error('[ledgerly][sample] seed clients failed', { error: err });
+    throw new Error(`Failed to seed sample clients: ${err instanceof Error ? err.message : String(err)}`);
+  }
 
   // Map sample client ids -> created ids so invoices/orders reference real ids.
   const clientIdMap = new Map(SAMPLE_CLIENTS.map((c, i) => [c.id, created.clients[i]]));
 
-  const invoicesWithClients = SAMPLE_INVOICES.map((inv) => ({
-    ...inv,
-    client_id: clientIdMap.get(inv.client_id!) || inv.client_id,
-    user_id: userId,
-  }));
-  const createdInvoices = await createEntitiesBatch<Invoice>('invoices', invoicesWithClients, userId);
-  created.invoices = createdInvoices.map((inv) => String(inv.id));
+  try {
+    const invoicesWithClients = SAMPLE_INVOICES.map((inv) => ({
+      ...inv,
+      client_id: clientIdMap.get(inv.client_id!) || inv.client_id,
+      user_id: userId,
+    }));
+    const createdInvoices = await createEntitiesBatch<Invoice>('invoices', invoicesWithClients, userId);
+    created.invoices = createdInvoices.map((inv) => String(inv.id));
+  } catch (err) {
+    console.error('[ledgerly][sample] seed invoices failed', { error: err });
+    throw new Error(`Failed to seed sample invoices: ${err instanceof Error ? err.message : String(err)}`);
+  }
 
-  const expenses = await createEntitiesBatch<Expense>('expenses', SAMPLE_EXPENSES.map((e) => ({ ...e, user_id: userId })), userId);
-  created.expenses = expenses.map((e) => String(e.id));
+  try {
+    const expenses = await createEntitiesBatch<Expense>('expenses', SAMPLE_EXPENSES.map((e) => ({ ...e, user_id: userId })), userId);
+    created.expenses = expenses.map((e) => String(e.id));
+  } catch (err) {
+    console.error('[ledgerly][sample] seed expenses failed', { error: err });
+    throw new Error(`Failed to seed sample expenses: ${err instanceof Error ? err.message : String(err)}`);
+  }
 
-  const ordersWithClients = SAMPLE_ORDERS.map((ord) => ({
-    ...ord,
-    client_id: clientIdMap.get(ord.client_id!) || ord.client_id,
-    user_id: userId,
-  }));
-  const createdOrders = await createEntitiesBatch<Order>('orders', ordersWithClients, userId);
-  created.orders = createdOrders.map((o) => String(o.id));
+  try {
+    const ordersWithClients = SAMPLE_ORDERS.map((ord) => ({
+      ...ord,
+      client_id: clientIdMap.get(ord.client_id!) || ord.client_id,
+      user_id: userId,
+    }));
+    const createdOrders = await createEntitiesBatch<Order>('orders', ordersWithClients, userId);
+    created.orders = createdOrders.map((o) => String(o.id));
+  } catch (err) {
+    console.error('[ledgerly][sample] seed orders failed', { error: err });
+    throw new Error(`Failed to seed sample orders: ${err instanceof Error ? err.message : String(err)}`);
+  }
 
   const allIds = [...created.clients, ...created.invoices, ...created.expenses, ...created.orders];
   ['clients', 'invoices', 'expenses', 'orders'].forEach((entity) =>
