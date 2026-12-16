@@ -55,7 +55,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     <div className="brand flex items-center gap-2.5">
       <img src="/ledgerly-logo-dark-bg-2400w.png" alt="Ledgerly" className="h-9 w-auto object-contain" />
     </div>
-    {!isDemo && entitlement !== 'active' && !isPaid && trialEnd !== null && (
+    {!isDemo && entitlement === 'trialing' && trialEnd !== null && (
       <div className="trial-banner" style={{
         padding: '10px 12px',
         margin: '0 8px 16px',
