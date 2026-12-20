@@ -1,9 +1,26 @@
 import { Link } from 'react-router-dom';
 import { LedgerlyLockup } from '../components/LedgerlyLockup';
+import { Head } from '../components/Head';
 
 export function ContactPage() {
   return (
     <div className="min-h-screen bg-[#FBF6EF] text-[#1A1714] py-12 px-4 sm:px-6 lg:px-8 font-sans">
+      <Head
+        title="Contact Ledgerly — Support & Billing Questions"
+        description="Contact Ledgerly support at support@ledgerly.app. Questions about your subscription, Paddle checkout, refunds, or the workspace? We typically respond within 1–2 business days."
+        jsonLd={{
+          '@context': 'https://schema.org',
+          '@type': 'WebSite',
+          name: 'Ledgerly Contact',
+          url: 'https://ledgerlyhq.app/contact',
+          description: 'Contact Ledgerly for support and billing questions. Email support@ledgerly.app.',
+          publisher: {
+            '@type': 'Organization',
+            name: 'Ledgerly',
+            url: 'https://ledgerlyhq.app',
+          },
+        }}
+      />
       <Link to="/" className="inline-block mb-10">
         <LedgerlyLockup size={32} variant="light" />
       </Link>
@@ -41,12 +58,39 @@ export function ContactPage() {
           </p>
         </div>
 
+        <section className="bg-white rounded-2xl border border-[#e8ebf1] p-8">
+          <h2 className="text-xl font-extrabold text-[#1A1714] mb-4">Frequently asked questions</h2>
+          <div className="space-y-4">
+            <FaqItem
+              q="How do I contact Ledgerly support?"
+              a="Email support@ledgerly.app with your workspace email and a description of your issue. We typically respond within 1–2 business days."
+            />
+            <FaqItem
+              q="How do I request a refund?"
+              a="Email support@ledgerly.app with your account email, workspace name, and the date of the charge you want refunded. Refunds are available within 14 days of your first paid charge."
+            />
+            <FaqItem
+              q="Who handles payments?"
+              a="Ledgerly uses Paddle as its payment provider and Merchant of Record. All charges and refunds go through Paddle to your original payment method."
+            />
+          </div>
+        </section>
+
         <div className="text-center">
           <Link to="/" className="text-[#F2652F] font-medium hover:underline">
             &larr; Back to Ledgerly
           </Link>
         </div>
       </div>
+    </div>
+  );
+}
+
+function FaqItem({ q, a }: { q: string; a: string }) {
+  return (
+    <div style={{ borderBottom: '1px solid #e8ebf1', padding: '12px 0' }}>
+      <h3 style={{ fontSize: '1rem', fontWeight: 700, color: '#1A1714', margin: '0 0 6px 0' }}>{q}</h3>
+      <p style={{ fontSize: '0.95rem', color: '#4B5563', margin: 0, lineHeight: 1.5 }}>{a}</p>
     </div>
   );
 }

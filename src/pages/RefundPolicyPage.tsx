@@ -2,12 +2,29 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { usePreferences } from '../context/PreferencesContext';
 import { LedgerlyLockup } from '../components/LedgerlyLockup';
+import { Head } from '../components/Head';
 
 export function RefundPolicyPage() {
   const { language } = usePreferences();
 
   return (
     <div className="marketing min-h-screen py-12 px-4 sm:px-6 lg:px-8" dir={language === 'ar' ? 'rtl' : 'ltr'}>
+      <Head
+        title="Refund Policy — Ledgerly"
+        description="Ledgerly Refund Policy: 14-day refund window for initial subscription payments. Effective November 30, 2026."
+        jsonLd={{
+          '@context': 'https://schema.org',
+          '@type': 'WebSite',
+          name: 'Ledgerly Refund Policy',
+          url: 'https://ledgerlyhq.app/refund-policy',
+          description: 'Ledgerly Refund Policy explaining the 14-day refund window and how to request a refund.',
+          publisher: {
+            '@type': 'Organization',
+            name: 'Ledgerly',
+            url: 'https://ledgerlyhq.app',
+          },
+        }}
+      />
       <div className="max-w-4xl mx-auto space-y-8">
         <div className="flex items-center gap-2.5 mb-4">
           <LedgerlyLockup size={24} variant="light" />

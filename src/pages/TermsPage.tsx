@@ -1,17 +1,37 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
+import { LedgerlyLockup } from '../components/LedgerlyLockup';
+import { Head } from '../components/Head';
 
 export function TermsPage() {
   return (
     <div className="marketing min-h-screen py-12 px-4 sm:px-6 lg:px-8">
+      <Head
+        title="Terms of Service — Ledgerly"
+        description="Ledgerly Terms of Service governing access to and use of the platform. Effective November 30, 2026."
+        jsonLd={{
+          '@context': 'https://schema.org',
+          '@type': 'WebSite',
+          name: 'Ledgerly Terms of Service',
+          url: 'https://ledgerlyhq.app/terms',
+          description: 'Ledgerly Terms of Service governing platform access and use.',
+          publisher: {
+            '@type': 'Organization',
+            name: 'Ledgerly',
+            url: 'https://ledgerlyhq.app',
+          },
+        }}
+      />
       <div className="max-w-4xl mx-auto space-y-8">
-        <div>
+        <div className="flex items-center gap-2.5 mb-4">
+          <LedgerlyLockup size={24} variant="light" />
           <h1 className="text-3xl font-bold tracking-tight sm:text-4xl" style={{ color: '#1A1714' }}>
             Ledgerly Terms of Service
           </h1>
-          <p className="mt-2 text-sm" style={{ color: '#718096' }}>
-            Effective date: November 30, 2026 | Last updated: November 30, 2026
-          </p>
         </div>
+        <p className="mt-2 text-sm" style={{ color: '#718096' }}>
+          Effective date: November 30, 2026 | Last updated: November 30, 2026
+        </p>
 
         <section className="space-y-4">
           <h2 className="text-xl font-semibold" style={{ color: '#1A1714' }}>1. Acceptance of Terms</h2>

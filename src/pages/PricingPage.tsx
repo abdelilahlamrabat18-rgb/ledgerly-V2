@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { LedgerlyLockup } from '../components/LedgerlyLockup';
 import { PLAN_CONFIGS, planFeatures } from '../config/plans';
 import { useAuth } from '../context/AuthContext';
+import { Head } from '../components/Head';
 import {
   ensurePaddleInitialized,
   isPaddleInitialized,
@@ -37,6 +38,22 @@ export function PricingPage() {
 
   return (
     <div className="min-h-screen bg-[#FBF6EF] text-[#1A1714] py-12 px-4 sm:px-6 lg:px-8 font-sans">
+      <Head
+        title="Pricing — Simple, transparent plans for Ledgerly"
+        description="Ledgerly pricing: Starter at $15/month or $150/year, Pro at $29/month or $249/year. Cancel anytime. Export your data as CSV or JSON. 14-day refund policy."
+        jsonLd={{
+          '@context': 'https://schema.org',
+          '@type': 'WebSite',
+          name: 'Ledgerly Pricing',
+          url: 'https://ledgerlyhq.app/pricing',
+          description: 'Simple, transparent pricing for Ledgerly. Starter and Pro plans with monthly or annual billing. Cancel anytime.',
+          publisher: {
+            '@type': 'Organization',
+            name: 'Ledgerly',
+            url: 'https://ledgerlyhq.app',
+          },
+        }}
+      />
       <Link to="/" className="inline-block mb-12">
         <LedgerlyLockup size={36} variant="light" />
       </Link>
@@ -47,7 +64,7 @@ export function PricingPage() {
             Simple, transparent pricing
           </h1>
           <p className="text-lg text-[#718096] max-w-2xl mx-auto">
-            Ledgerly — Financial &amp; ledger workspace for founders and teams to track records, review totals, and manage finances with clarity.
+            Ledgerly gives small businesses a simple, organized workspace for clients, invoices, expenses, and orders. Choose Starter or Pro, pay monthly or annually, and cancel anytime.
           </p>
         </div>
 
@@ -145,6 +162,36 @@ export function PricingPage() {
           </p>
         </div>
 
+        <section id="faq" className="mt-12">
+          <div className="text-center space-y-4">
+            <h2 style={{ fontSize: '1.75rem', fontWeight: '800', color: '#1A1714', marginBottom: 12 }}>
+              Frequently asked questions
+            </h2>
+          </div>
+          <div className="faq-grid" style={{ maxWidth: 700, margin: '0 auto' }}>
+            <FaqItem
+              q="What's the difference between Starter and Pro?"
+              a="Starter is for a single workspace with up to 1,500 rows imported per month and CSV/JSON exports. Pro supports up to 10 workspaces, 50,000 rows per month, XLSX/CSV/JSON exports, deeper analytics, and priority support."
+            />
+            <FaqItem
+              q="Can I change plans or cancel anytime?"
+              a="Yes. You can switch between Starter and Pro or cancel your subscription at any time from the Billing page. Cancellation stops future charges but does not trigger a refund for the current billing period."
+            />
+            <FaqItem
+              q="Is there a refund policy?"
+              a="Yes. Your first paid charge is covered by a 14-day refund window. If you're not satisfied, request a full refund within 14 days of your initial payment."
+            />
+            <FaqItem
+              q="What payment methods are accepted?"
+              a="Payments are processed through Paddle, our Merchant of Record. Applicable VAT or sales tax is calculated at checkout. Ledgerly does not store full card details."
+            />
+            <FaqItem
+              q="Can I export my data if I cancel?"
+              a="Yes. You can export clients, invoices, expenses, and orders as CSV or JSON at any time, even after cancellation. Your data is never locked in."
+            />
+          </div>
+        </section>
+
         <nav className="mt-12 pt-8 border-t border-[#e8ebf1] flex flex-col sm:flex-row justify-center gap-4 text-sm text-[#718096]">
           <Link to="/terms" className="hover:text-[#1A1714] transition-colors">
             Terms of Service
@@ -160,6 +207,15 @@ export function PricingPage() {
           </Link>
         </nav>
       </div>
+    </div>
+  );
+}
+
+function FaqItem({ q, a }: { q: string; a: string }) {
+  return (
+    <div style={{ borderBottom: '1px solid #e8ebf1', padding: '16px 0' }}>
+      <h3 style={{ fontSize: '1rem', fontWeight: 700, color: '#1A1714', margin: '0 0 8px 0' }}>{q}</h3>
+      <p style={{ fontSize: '0.95rem', color: '#4B5563', margin: 0, lineHeight: 1.5 }}>{a}</p>
     </div>
   );
 }

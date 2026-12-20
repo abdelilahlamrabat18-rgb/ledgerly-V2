@@ -1,10 +1,27 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { LedgerlyLockup } from '../components/LedgerlyLockup';
+import { Head } from '../components/Head';
 
 export function PrivacyPage() {
   return (
     <div className="marketing min-h-screen py-12 px-4 sm:px-6 lg:px-8">
+      <Head
+        title="Privacy Policy — Ledgerly"
+        description="Ledgerly Privacy Policy: what information we collect, how we protect it, and your choices. Effective November 30, 2026."
+        jsonLd={{
+          '@context': 'https://schema.org',
+          '@type': 'WebSite',
+          name: 'Ledgerly Privacy Policy',
+          url: 'https://ledgerlyhq.app/privacy',
+          description: 'Ledgerly Privacy Policy explaining data collection, use, and user rights.',
+          publisher: {
+            '@type': 'Organization',
+            name: 'Ledgerly',
+            url: 'https://ledgerlyhq.app',
+          },
+        }}
+      />
       <div className="max-w-4xl mx-auto space-y-8">
         <div className="flex items-center gap-2.5 mb-4">
           <LedgerlyLockup size={24} variant="light" />
