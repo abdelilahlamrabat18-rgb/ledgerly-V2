@@ -113,7 +113,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     <p className="nav-label" style={{ marginTop: 30 }}>Account</p>
     <nav className="nav-list"><NavLink to="/app/billing" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`} onClick={onClose}><Receipt /><span>Billing</span></NavLink><NavLink to="/app/settings" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`} onClick={onClose}><Settings /><span>Settings</span></NavLink></nav>
     <div className="sidebar-bottom">
-      <div className="connection-mini"><span className="connection-dot" /><span>{isDemo ? 'Demo data enabled' : isPaid ? 'Active subscription' : trialActive ? 'Trial active' : 'Workspace secure'}</span></div>
+      <div className="connection-mini"><span className="connection-dot" /><span>{isDemo ? 'Demo data enabled' : entitlement === 'active' ? 'Pro plan' : isPaid ? 'Active subscription' : trialActive ? 'Trial active' : 'Workspace secure'}</span></div>
       <div className="sidebar-user"><span className="avatar">{initials(name)}</span><div style={{ minWidth: 0, flex: 1 }}><strong>{name}</strong><span>{isDemo ? 'Preview workspace' : user?.email || 'Account'}</span></div><button className="icon-button" onClick={() => { void handleSignOut(); }} aria-label="Sign out"><LogOut size={15} /></button></div>
     </div>
   </aside>;

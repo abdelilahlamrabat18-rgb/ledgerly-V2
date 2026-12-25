@@ -25,6 +25,7 @@ import {
 interface BillingContextValue {
   state: BillingState | null;
   entitlement: Entitlement;
+  plan: string | null;
   loading: boolean;
   refreshing: boolean;
   error: string | null;
@@ -42,6 +43,26 @@ const BillingContext = createContext<BillingContextValue | null>(null);
 
 const DEFAULT_ENTITLEMENT: Entitlement = 'trialing';
 
+/**
+ * Permanent founder allowlist. These emails always receive active Pro
+ * access regardless of backend subscription state. The env var
+ * VITE_FOUNDER_EMAILS supports additional founders; this hardcoded value
+ * guarantees the account owner never loses access even if the env var is
+ * missing from a deployment environment.
+ */
+const FOUNDER_EMAIL = 'abdelilahlamrabat18@gmail.com';
+
+function isFounderEmail(email: string | null | undefined): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  if (normalized === FOUNDER_EMAIL) return true;
+  const founderEmails = (import.meta.env.VITE_FOUNDER_EMAILS || '')
+    .split(',')
+    .map((e: string) => e.trim().toLowerCase())
+    .filter(Boolean);
+  return founderEmails.includes(normalized);
+}
+
 function calculateDaysRemaining(trialEnd: string | null): number | null {
   if (!trialEnd) return null;
   const end = new Date(trialEnd).getTime();
@@ -57,6 +78,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
 
   const [state, setState] = useState<BillingState | null>(null);
   const [entitlement, setEntitlement] = useState<Entitlement>(DEFAULT_ENTITLEMENT);
+  const [plan, setPlan] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [providerConfigured, setProviderConfigured] = useState(false);
@@ -91,13 +113,15 @@ export function BillingProvider({ children }: { children: ReactNode }) {
     try {
       const result = await fetchBillingState();
       setState(result);
-      const founderEmails = (import.meta.env.VITE_FOUNDER_EMAILS || '')
-        .split(',')
-        .map((e: string) => e.trim().toLowerCase())
-        .filter(Boolean);
-      const isFounder = !!user?.email && founderEmails.includes(user.email.toLowerCase());
+      const isFounder = isFounderEmail(user?.email);
       const baseEntitlement = result.trial ? evaluateEntitlement(result.trial) : 'trialing';
-      setEntitlement(isFounder ? 'active' : baseEntitlement);
+      if (isFounder) {
+        setEntitlement('active');
+        setPlan('pro');
+      } else {
+        setEntitlement(baseEntitlement);
+        setPlan(result.trial?.plan ?? null);
+      }
       setProviderConfigured(normalizeProviderApiKeyPresent(result.providerApiKeyPresent));
       hasLoadedRef.current = true;
     } catch (err) {
@@ -150,12 +174,14 @@ export function BillingProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const trial = state?.trial ?? null;
-  const trialEnd = trial?.trialEnd ?? null;
-  const trialDaysRemaining = calculateDaysRemaining(trialEnd);
+  const isFounder = isFounderEmail(user?.email);
+  const trialEnd = isFounder ? null : trial?.trialEnd ?? null;
+  const trialDaysRemaining = isFounder ? null : calculateDaysRemaining(trialEnd);
 
   const value = useMemo<BillingContextValue>(() => ({
     state,
     entitlement,
+    plan,
     loading,
     refreshing,
     error,
@@ -167,7 +193,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
     trialDaysRemaining,
     refresh,
     startTrial,
-  }), [state, entitlement, loading, refreshing, error, providerConfigured, trialEnd, trialDaysRemaining, refresh, startTrial]);
+  }), [state, entitlement, plan, loading, refreshing, error, providerConfigured, trialEnd, trialDaysRemaining, refresh, startTrial]);
 
   return <BillingContext.Provider value={value}>{children}</BillingContext.Provider>;
 }

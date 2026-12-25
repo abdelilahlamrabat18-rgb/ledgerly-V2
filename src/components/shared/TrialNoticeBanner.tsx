@@ -26,8 +26,10 @@ export function TrialNoticeBanner({ daysRemaining, entitlement, onUpgrade }: Tri
 
   if (!isTrialing && !isPastDue) return null;
 
+  const displayDays = daysRemaining === null || daysRemaining === undefined ? 14 : daysRemaining;
+
   const title = isTrialing
-    ? t(`Free trial: ${daysRemaining} days left`, `Essai gratuit : ${daysRemaining} jours restants`, `التجربة المجانية: ${daysRemaining} أيام متبقية`)
+    ? t(`Free trial: ${displayDays} days left`, `Essai gratuit : ${displayDays} jours restants`, `التجربة المجانية: ${displayDays} أيام متبقية`)
     : t('Payment past due', 'Paiement en retard', 'الدفع متأخر');
 
   const message = isTrialing
