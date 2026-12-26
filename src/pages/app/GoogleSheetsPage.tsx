@@ -1159,8 +1159,9 @@ for (const sheetName of readyNames) {
         let skipped = Math.max(dataRows.length - records.length, 0);
         let recordsToImport = records;
 
-        if (recordsToImport.length === 0) {
-          sheetResults.push({ sheetName, targetEntity, imported: 0, skipped: dataRows.length, error: 'No valid rows could be mapped from this sheet.' });
+if (recordsToImport.length === 0) {
+          sheetResults.push({ sheetName, targetEntity, imported: 0, skipped, error: 'No valid rows could be mapped from this sheet.' });
+          toast('No valid rows could be mapped from this sheet.', 'error');
           setImportProgress({ current: targetEntity, status: 'done', imported: 0, error: sheetResults[sheetResults.length - 1]!.error });
           continue;
         }
@@ -1219,6 +1220,7 @@ for (const sheetName of readyNames) {
         } catch (err) {
           const message = err instanceof Error ? err.message : `Import failed for ${sheetName}.`;
           console.error('[ledgerly][import] batch insert failed', { targetTable: targetEntity, sheetName, authUserId: user?.id, error: err });
+          toast(message, 'error');
           sheetResults.push({ sheetName, targetEntity, imported: 0, skipped, error: message });
           setImportProgress({ current: targetEntity, status: 'done', imported: 0, error: message });
           continue;
