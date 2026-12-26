@@ -251,49 +251,54 @@ function clearWorkbookSession() {
   try { window.sessionStorage.removeItem(WORKBOOK_STORAGE_KEY); } catch {}
 }
 function normalizeHeader(value: string) {
-  return String(value || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '');
 }
 
 // Common header variations that map to Ledgerly entity fields.
-// Keys are entity fields; values are accepted normalized header forms.
+// Keys are entity fields; values are accepted header forms (normalized before matching).
 const HEADER_ALIASES: Partial<Record<EntityName, Record<string, string[]>>> = {
   clients: {
     name: ['name', 'businessname', 'contactperson', 'clientname', 'fullname', 'client', 'customername', 'customer', 'nom', 'clientnamefr'],
-    email: ['email', 'emailaddress', 'customeremail', 'mail', 'courriel', 'tel / email', 'tel/email'],
-    phone: ['phone', 'phonenumber', 'mobile', 'customerphone', 'telephone', 'tel', 'phone'],
+    email: ['email', 'emailaddress', 'customeremail', 'mail', 'courriel', 'tel / email', 'tel/email', 'telephone / email', 'tel et email'],
+    phone: ['phone', 'phonenumber', 'mobile', 'customerphone', 'telephone', 'tel', 'gsm', 'portable'],
     company: ['company', 'companyname', 'industry', 'organization', 'location', 'societe', 'entreprise'],
     address: ['address', 'street', 'address1', 'country', 'customeraddress', 'adresse'],
-    notes: ['notes', 'note', 'comments', 'statut / notes', 'statut/notes', 'remarques'],
+    notes: ['notes', 'note', 'comments', 'statut / notes', 'statut/notes', 'remarques', 'commentaires'],
   },
   invoices: {
     invoice_number: ['invoice_number', 'invoiceid', 'invoicenumber', 'invoice', 'invno', 'invoice #', 'jobid', 'bookingid', 'orderid', 'numero', 'facture'],
     amount: ['amount', 'total', 'subtotal', 'grandtotal', 'invoiceamount', 'jobtotal', 'bookingtotal', 'montant', 'montant total'],
-    client_name: ['client_name', 'client', 'clientname', 'customername', 'customer', 'billto', 'projectname', 'client'],
+    client_name: ['client_name', 'client', 'clientname', 'customername', 'customer', 'billto', 'projectname'],
     client_id: ['client_id', 'clientid', 'customerid'],
-    status: ['status', 'paymentstatus', 'payment_status', 'invoicestatus', 'jobstatus', 'bookingstatus', 'statut', 'paye', 'payé', 'paiement'],
+    status: ['status', 'paymentstatus', 'payment_status', 'invoicestatus', 'jobstatus', 'bookingstatus', 'statut', 'paye', 'paiement'],
     issue_date: ['issue_date', 'issuedate', 'dateissued', 'invoicedate', 'jobdate', 'bookingdate', 'date'],
     due_date: ['due_date', 'duedate', 'datedue', 'echeance'],
     tax_rate: ['tax_rate', 'taxrate', 'tva', 'vat'],
     currency: ['currency', 'devise', 'monnaie'],
-    notes: ['notes', 'note', 'comments', 'statut / notes', 'remarques'],
+    notes: ['notes', 'note', 'comments', 'statut / notes', 'statut/notes', 'remarques', 'commentaires'],
   },
   expenses: {
     description: ['description', 'vendor', 'item', 'expensedescription', 'expense', 'jobdescription', 'servicedescription', 'prestation', 'designation', 'libelle'],
     category: ['category', 'expensecategory', 'jobcategory', 'categorie'],
-    amount: ['amount', 'expenseamount', 'cost', 'jobcost', 'montant'],
+    amount: ['amount', 'expenseamount', 'cost', 'jobcost', 'montant', 'montant total'],
     date: ['date', 'expensedate', 'transactiondate', 'jobdate'],
-    notes: ['notes', 'note', 'comments', 'statut / notes', 'remarques'],
+    notes: ['notes', 'note', 'comments', 'statut / notes', 'statut/notes', 'remarques', 'commentaires'],
     currency: ['currency', 'devise', 'monnaie'],
   },
   orders: {
     product: ['product', 'orderid', 'order_id', 'service', 'description', 'item', 'productname', 'ordername', 'jobname', 'projectname', 'servicename', 'prestation'],
-    total: ['total', 'amount', 'price', 'grandtotal', 'ordertotal', 'lineamount', 'jobtotal', 'bookingtotal', 'montant'],
+    total: ['total', 'amount', 'price', 'grandtotal', 'ordertotal', 'lineamount', 'jobtotal', 'bookingtotal', 'montant', 'montant total'],
     quantity: ['quantity', 'qty', 'jobcount', 'quantite'],
-    status: ['status', 'orderstatus', 'jobstatus', 'bookingstatus', 'statut', 'paye', 'payé'],
-    order_date: ['order_date', 'orderdate', 'date', 'orderdate', 'jobdate', 'bookingdate', 'date'],
-    client_name: ['client_name', 'client', 'clientname', 'customername', 'customer', 'projectname', 'client'],
+    status: ['status', 'orderstatus', 'jobstatus', 'bookingstatus', 'statut', 'paye', 'paiement'],
+    order_date: ['order_date', 'orderdate', 'date', 'jobdate', 'bookingdate'],
+    client_name: ['client_name', 'client', 'clientname', 'customername', 'customer', 'projectname'],
     client_id: ['client_id', 'clientid', 'customerid'],
-    notes: ['notes', 'note', 'comments', 'statut / notes', 'remarques'],
+    notes: ['notes', 'note', 'comments', 'statut / notes', 'statut/notes', 'remarques', 'commentaires'],
     currency: ['currency', 'devise', 'monnaie'],
     tax_rate: ['tax_rate', 'taxrate', 'tva', 'vat'],
   },
@@ -316,8 +321,8 @@ function autoMapHeaders(headers: string[], target: EntityName) {
   const normalizedHeaders = headers.map(h => normalizeHeader(h));
   const usedHeaderIndices = new Set<number>();
   for (const field of entityFields[target]) {
-    const aliases = HEADER_ALIASES[target]?.[field] || [normalizeHeader(field)];
-    const idx = normalizedHeaders.findIndex((h, i) => aliases.includes(h) && !usedHeaderIndices.has(i));
+    const aliases = (HEADER_ALIASES[target]?.[field] || [field]).map(normalizeHeader);
+    const idx = normalizedHeaders.findIndex((h, i) => Boolean(h) && aliases.includes(h) && !usedHeaderIndices.has(i));
     if (idx >= 0) {
       mapping[field] = headers[idx];
       usedHeaderIndices.add(idx);
@@ -332,12 +337,26 @@ function scoreEntity(headers: string[], target: EntityName) {
   const option = ENTITY_OPTIONS.find(o => o.value === target);
   const keyFields = option?.keyFields || [];
   for (const field of entityFields[target]) {
-    const normalizedField = normalizeHeader(field);
-    if (normalizedHeaders.includes(normalizedField)) {
+    const aliases = (HEADER_ALIASES[target]?.[field] || [field]).map(normalizeHeader);
+    if (normalizedHeaders.some(h => Boolean(h) && aliases.includes(h))) {
       score += keyFields.includes(field) ? 3 : 1;
     }
   }
   return score;
+}
+
+function isExplicitHelperSheet(sheetName: string): boolean {
+  return HELPER_SHEETS.has(String(sheetName || '').trim().toLowerCase());
+}
+
+function getDataRows(state: Pick<SheetState, 'rows'> | null | undefined): string[][] {
+  if (!state?.rows) return [];
+  return state.rows.filter((row) => row.some((cell) => String(cell || '').trim()));
+}
+
+function countMappedColumns(state: Pick<SheetState, 'headers' | 'mapping'> | null | undefined): number {
+  if (!state?.headers?.length || !state.mapping) return 0;
+  return Object.values(state.mapping).filter((header) => Boolean(header) && state.headers.includes(header)).length;
 }
 
 function detectBestEntity(headers: string[]): EntityName {
@@ -361,12 +380,26 @@ function detectBestEntity(headers: string[]): EntityName {
  */
 export function detectEntityFromSheetName(sheetName: string): EntityName | null {
   const lower = String(sheetName || '').trim().toLowerCase();
-  if (HELPER_SHEETS.has(lower)) return null;
+  if (!lower || HELPER_SHEETS.has(lower)) return null;
   for (const option of ENTITY_OPTIONS) {
     if (lower === option.value || lower === option.label.toLowerCase()) return option.value;
     // Also match singular forms (e.g. "Invoice" → "invoices")
     if (lower === option.value.slice(0, -1)) return option.value;
     if (lower === option.label.toLowerCase().slice(0, -1)) return option.value;
+  }
+  // Also match names starting with an entity token (e.g. "Clients 2026", "Invoices_Q1")
+  const firstToken = lower.split(/[^a-z0-9]+/).find(Boolean);
+  if (firstToken) {
+    for (const option of ENTITY_OPTIONS) {
+      if (
+        firstToken === option.value ||
+        firstToken === option.label.toLowerCase() ||
+        firstToken === option.value.slice(0, -1) ||
+        firstToken === option.label.toLowerCase().slice(0, -1)
+      ) {
+        return option.value;
+      }
+    }
   }
   return null;
 }
@@ -407,60 +440,91 @@ function rowValue(row: string[], headers: string[], mapping: Record<string, stri
 }
 
 function todayIso() { return new Date().toISOString().slice(0, 10); }
-function mapRecord(target: EntityName, headers: string[], row: string[], mapping: Record<string, string>, userId?: string, getVendorCategory?: (description: string) => string | undefined) {
+
+function normalizeInvoiceStatus(raw: string): 'draft' | 'pending' | 'paid' | 'overdue' | 'cancelled' {
+  const s = normalizeHeader(raw);
+  if (!s) return 'paid';
+  if (['draft', 'brouillon'].includes(s)) return 'draft';
+  if (['pending', 'enattente', 'non', 'no', 'false', '0', 'impaye', 'unpaid', 'partiel', 'partial'].includes(s)) return 'pending';
+  if (['paid', 'paye', 'oui', 'yes', 'true', '1', 'ok', 'regle', 'solde'].includes(s)) return 'paid';
+  if (['overdue', 'enretard', 'retard'].includes(s)) return 'overdue';
+  if (['cancelled', 'canceled', 'annule'].includes(s)) return 'cancelled';
+  return 'paid';
+}
+
+function normalizeOrderStatus(raw: string): 'pending' | 'processing' | 'completed' | 'cancelled' | 'recorded' {
+  const s = normalizeHeader(raw);
+  if (!s) return 'recorded';
+  if (['pending', 'enattente', 'non', 'no', 'false', '0', 'impaye'].includes(s)) return 'pending';
+  if (['processing', 'encours'].includes(s)) return 'processing';
+  if (['completed', 'done', 'termine', 'livre', 'paid', 'paye', 'oui', 'yes', 'true', '1', 'ok'].includes(s)) return 'completed';
+  if (['cancelled', 'canceled', 'annule'].includes(s)) return 'cancelled';
+  return 'recorded';
+}
+
+function mapRecord(target: EntityName, headers: string[], row: string[], mapping: Record<string, string>, userId?: string, getVendorCategory?: (description: string) => string | undefined, rowIndex?: number) {
   const get = (field: string) => rowValue(row, headers, mapping, field);
   const opt = (field: string) => { const v = get(field); return v || null; };
   const common: Record<string, unknown> = userId ? { user_id: userId } : {};
   const allEmpty = row.every((c) => !String(c || '').trim());
   if (allEmpty) return null;
+  const hasAnyMappedValue = Object.keys(mapping).some((field) => get(field) !== '');
+  if (!hasAnyMappedValue) return null;
   if (target === 'clients') {
-    const name = get('name') || 'Imported Client';
-    const amount = parseAmount(get('amount'));
-    if (!get('name') && (amount === null || amount < 0)) return null;
+    const name = get('name') || get('company') || get('email') || get('phone') || 'Imported Client';
     return { ...common, name, email: opt('email'), phone: opt('phone'), company: opt('company') || name, address: opt('address'), notes: opt('notes'), currency: opt('currency') || 'USD' };
   }
   if (target === 'invoices') {
-    const invoiceNumber = get('invoice_number') || `INV-${Date.now()}`;
-    const amount = parseAmount(get('amount'));
-    if (amount === null || amount < 0) {
-      if (!get('name') && !get('description') && !get('product')) return null;
-      return { ...common, invoice_number: invoiceNumber, amount: 0, status: 'paid', issue_date: parseDate(get('issue_date')) || todayIso(), due_date: get('due_date') ? parseDate(get('due_date')) : null, notes: opt('notes'), currency: opt('currency') || 'USD', tax_rate: parseAmount(get('tax_rate')) ?? 0 };
-    }
-    const validStatus = ['draft', 'pending', 'paid', 'overdue', 'cancelled'];
-    const status = get('status').toLowerCase();
+    const invoiceNumber = get('invoice_number') || `INV-${Date.now()}-${rowIndex !== undefined ? rowIndex + 1 : Math.random().toString(36).slice(2, 6)}`;
+    const parsedAmount = parseAmount(get('amount'));
+    const amount = parsedAmount !== null && parsedAmount >= 0 ? parsedAmount : 0;
+    const status = normalizeInvoiceStatus(get('status'));
     const clientId = get('client_id');
-    return { ...common, invoice_number: invoiceNumber, amount, status: validStatus.includes(status) ? status : 'paid', issue_date: parseDate(get('issue_date')) || todayIso(), due_date: get('due_date') ? parseDate(get('due_date')) : null, notes: opt('notes'), currency: opt('currency') || 'USD', tax_rate: parseAmount(get('tax_rate')) ?? 0, ...(clientId ? { client_id: clientId } : {}) };
+    return { ...common, invoice_number: invoiceNumber, amount, status, issue_date: parseDate(get('issue_date') || get('date')) || todayIso(), due_date: get('due_date') ? parseDate(get('due_date')) : null, notes: opt('notes'), currency: opt('currency') || 'USD', tax_rate: parseAmount(get('tax_rate')) ?? 0, ...(clientId ? { client_id: clientId } : {}) };
   }
   if (target === 'expenses') {
-    const description = get('description') || get('name') || 'Imported expense';
-    const amount = parseAmount(get('amount'));
-    if (amount === null || amount < 0) {
-      if (!get('name') && !get('description') && !get('product')) return null;
-      return { ...common, description, category: get('category') || 'Other', amount: 0, date: parseDate(get('date')) || todayIso(), notes: opt('notes'), currency: opt('currency') || 'USD' };
-    }
+    const description = get('description') || get('name') || get('category') || 'Imported expense';
+    const parsedAmount = parseAmount(get('amount'));
+    const amount = parsedAmount !== null && parsedAmount >= 0 ? parsedAmount : 0;
     const vendorCategory = getVendorCategory ? getVendorCategory(description) : undefined;
     return { ...common, description, category: get('category') || vendorCategory || 'Other', amount, date: parseDate(get('date')) || todayIso(), notes: opt('notes'), currency: opt('currency') || 'USD' };
   }
-  const product = get('product') || get('description') || get('name') || 'Imported order';
-  const total = parseAmount(get('total') || get('amount'));
-  if (total === null || total < 0) {
-    if (!get('name') && !get('description') && !get('product')) return null;
-    return { ...common, product, quantity: 1, total: 0, status: 'recorded', order_date: parseDate(get('order_date') || get('date')) || todayIso(), notes: opt('notes'), currency: opt('currency') || 'USD' };
-  }
-  const quantity = parseAmount(get('quantity')) || 1;
-  const validStatus = ['pending', 'processing', 'completed', 'cancelled'];
-  const status = get('status').toLowerCase();
+  const product = get('product') || get('description') || get('name') || get('client_name') || 'Imported order';
+  const parsedTotal = parseAmount(get('total') || get('amount'));
+  const total = parsedTotal !== null && parsedTotal >= 0 ? parsedTotal : 0;
+  const parsedQuantity = parseAmount(get('quantity'));
+  const quantity = Math.max(1, Math.floor(parsedQuantity !== null && parsedQuantity > 0 ? parsedQuantity : 1));
+  const status = normalizeOrderStatus(get('status'));
   const clientId = get('client_id');
-  return { ...common, product, quantity: Math.max(1, Math.floor(quantity)), total, status: validStatus.includes(status) ? status : 'pending', order_date: parseDate(get('order_date') || get('date')) || todayIso(), notes: opt('notes'), currency: opt('currency') || 'USD', ...(clientId ? { client_id: clientId } : {}) };
+  return { ...common, product, quantity, total, status, order_date: parseDate(get('order_date') || get('date')) || todayIso(), notes: opt('notes'), currency: opt('currency') || 'USD', ...(clientId ? { client_id: clientId } : {}) };
 }
 
 function parseAmount(value: string) {
-  let text = String(value || '').trim();
-  // Handle percentages like "20%" -> 0.2? Keep as number 20 for tax_rate usage separately; here just number
-  const cleaned = text.replace(/[^0-9.,-]/g, '').replace(/\s/g, '');
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  // Strip currency labels/symbols (DH, dhs, dhs., MAD, EUR, USD, etc.) and percent signs
+  const withoutUnits = raw
+    .replace(/\b(?:dhs?|mad|eur|usd|gbp|cad|tnd|dzd|xof|xaf)\b\.?/gi, '')
+    .replace(/[$€£%]/g, '')
+    .replace(/[\s\u00a0\u202f]+/g, '');
+  const cleaned = withoutUnits.replace(/[^0-9.,-]/g, '');
   if (!cleaned) return null;
-  // Normalize European decimal comma
-  const normalized = cleaned.includes(',') && cleaned.includes('.') ? cleaned.replace(/,/g, '') : cleaned.replace(',', '.');
+  let normalized: string;
+  const lastComma = cleaned.lastIndexOf(',');
+  const lastDot = cleaned.lastIndexOf('.');
+  if (lastComma >= 0 && lastDot >= 0) {
+    normalized = lastComma > lastDot
+      ? cleaned.replace(/\./g, '').replace(',', '.')
+      : cleaned.replace(/,/g, '');
+  } else if (lastComma >= 0) {
+    normalized = /^-?[1-9]\d{0,2}(,\d{3})+$/.test(cleaned)
+      ? cleaned.replace(/,/g, '')
+      : cleaned.replace(',', '.');
+  } else {
+    normalized = cleaned;
+  }
+  normalized = normalized.replace(/^\.+|\.+$/g, '');
+  if (!normalized || normalized === '-') return null;
   const parsed = Number(normalized);
   return Number.isFinite(parsed) ? parsed : null;
 }
@@ -712,8 +776,7 @@ export function GoogleSheetsPage() {
 
     let targetEntity: EntityName;
     if (sheetName) {
-      const fromName = detectEntityFromSheetName(sheetName);
-      if (fromName === null) {
+      if (isExplicitHelperSheet(sheetName)) {
         const newSheetState: SheetState = {
           headers: parsed.headers,
           rows: parsed.rows,
@@ -734,7 +797,8 @@ export function GoogleSheetsPage() {
         toast(`Skipped helper sheet "${sheetName}".`);
         return;
       }
-      targetEntity = fromName;
+      const fromName = detectEntityFromSheetName(sheetName);
+      targetEntity = fromName ?? detectBestEntity(parsed.headers);
     } else {
       targetEntity = detectBestEntity(parsed.headers);
     }
@@ -752,7 +816,9 @@ export function GoogleSheetsPage() {
       }
     }
     const completeness = getMappingCompleteness(targetEntity, parsed.headers, nextMapping);
-    const warning = isSummaryReport(parsed.headers, parsed.rows)
+    const dataRows = parsed.rows.filter((row) => row.some((cell) => String(cell || '').trim()));
+    const hasDataAndMapping = dataRows.length > 0 && countMappedColumns({ headers: parsed.headers, mapping: nextMapping }) >= 1;
+    const warning = !hasDataAndMapping && isSummaryReport(parsed.headers, parsed.rows)
       ? 'This looks like a summary report rather than a data table. Please upload a flat table sheet (such as Clients, Invoices, Expenses, or Orders) or upload the full .xlsx workbook.'
       : null;
 
@@ -762,7 +828,7 @@ export function GoogleSheetsPage() {
         rows: parsed.rows,
         targetEntity,
         mapping: nextMapping,
-        included: !warning,
+        included: hasDataAndMapping || !warning,
         hygieneSummary: null,
         mappingCompleteness: completeness,
         duplicateCount: 0,
@@ -858,9 +924,14 @@ export function GoogleSheetsPage() {
           }
         }
         const auto = parsedResults.find(({ sheetName, parsed }) => {
-          const fromName = detectEntityFromSheetName(sheetName);
-          return fromName !== null && !isSummaryReport(parsed.headers, parsed.rows);
-        })?.sheetName || wb.SheetNames.find((name) => detectEntityFromSheetName(name) !== null) || wb.SheetNames[0];
+          if (isExplicitHelperSheet(sheetName)) return false;
+          const target = detectEntityFromSheetName(sheetName) ?? detectBestEntity(parsed.headers);
+          const autoMapping = autoMapHeaders(parsed.headers, target);
+          const hasData = parsed.rows.some((r) => r.some((c) => String(c || '').trim()));
+          return hasData && countMappedColumns({ headers: parsed.headers, mapping: autoMapping }) >= 1;
+        })?.sheetName || parsedResults.find(({ sheetName, parsed }) => {
+          return !isExplicitHelperSheet(sheetName) && !isSummaryReport(parsed.headers, parsed.rows);
+        })?.sheetName || wb.SheetNames.find((name) => !isExplicitHelperSheet(name)) || wb.SheetNames[0];
         if (auto) {
           setActiveSheet(auto);
         }
@@ -897,9 +968,20 @@ export function GoogleSheetsPage() {
       // Unmapping: remove any field that maps to this header
       Object.entries(prev).forEach(([f, h]) => { if (h === header) delete next[f]; });
     }
-    updateSheetState(sheetName, { mapping: next });
-    if (activeHeaders.length > 0) {
-      saveMappingBySignature(activeHeaders, sheetStates[sheetName]?.targetEntity ?? 'clients', next);
+    const prevState = sheetStates[sheetName];
+    const headers = prevState?.headers ?? activeHeaders;
+    const targetEntity = prevState?.targetEntity ?? 'clients';
+    const completeness = getMappingCompleteness(targetEntity, headers, next);
+    const hasDataAndMapping = getDataRows(prevState).length > 0 && countMappedColumns({ headers, mapping: next }) >= 1;
+    updateSheetState(sheetName, {
+      mapping: next,
+      mappingCompleteness: completeness,
+      ...(hasDataAndMapping && !isExplicitHelperSheet(sheetName)
+        ? { included: true, structuralWarning: null }
+        : {}),
+    });
+    if (headers.length > 0) {
+      saveMappingBySignature(headers, targetEntity, next);
     }
   }
 
@@ -914,23 +996,29 @@ export function GoogleSheetsPage() {
   const entitySheets = useMemo(() => {
     return sheetNames.filter(name => {
       const state = sheetStates[name];
-      return state && state.targetEntity && !state.structuralWarning && state.headers.length > 0;
+      if (!state || state.headers.length === 0 || isExplicitHelperSheet(name)) return false;
+      const hasDataAndMapping = getDataRows(state).length > 0 && countMappedColumns(state) >= 1;
+      return hasDataAndMapping || (!!state.targetEntity && !state.structuralWarning);
     });
   }, [sheetNames, sheetStates]);
 
   const helperSheets = useMemo(() => {
     return sheetNames.filter(name => {
       const state = sheetStates[name];
-      return state && (!state.targetEntity || state.structuralWarning || state.headers.length === 0);
+      if (!state) return false;
+      if (isExplicitHelperSheet(name) || state.headers.length === 0) return true;
+      const hasDataAndMapping = getDataRows(state).length > 0 && countMappedColumns(state) >= 1;
+      if (hasDataAndMapping) return false;
+      return !state.targetEntity || !!state.structuralWarning;
     });
   }, [sheetNames, sheetStates]);
 
-const readySheetNames = useMemo(() => {
+  const readySheetNames = useMemo(() => {
     return entitySheets.filter(name => {
       const state = sheetStates[name];
-      return state && state.headers.length > 0 && (state.rows?.length ?? 0) > 0 && state.included;
+      return state && getDataRows(state).length > 0 && countMappedColumns(state) >= 1 && state.included;
     });
-  }, [sheetNames, sheetStates]);
+  }, [entitySheets, sheetStates]);
   const canProceedToReview = readySheetNames.length > 0;
 
   const mappingError = useMemo(() => {
@@ -1098,11 +1186,11 @@ const readySheetNames = useMemo(() => {
   }
 
   async function runBatchImport() {
-let readyNames = readySheetNames;
+    let readyNames = readySheetNames;
     if (readyNames.length === 0) {
       readyNames = entitySheets.filter(name => {
         const s = sheetStates[name];
-        return s && (s.rows?.length ?? 0) > 0;
+        return s && getDataRows(s).length > 0 && countMappedColumns(s) >= 1;
       });
     }
     if (readyNames.length === 0) {
@@ -1150,16 +1238,16 @@ for (const sheetName of readyNames) {
         const { sheetName, targetEntity, state } = readySheets[i];
         setImportProgress({ current: targetEntity, status: 'importing', imported: 0, error: null });
 
-        const dataRows = state.rows.filter((row) => row.some((cell) => String(cell || '').trim()));
+        const dataRows = getDataRows(state);
         const records = dataRows
-          .map((row) => mapRecord(targetEntity, state.headers, row, state.mapping, user?.id, getVendorCategory))
+          .map((row, rowIndex) => mapRecord(targetEntity, state.headers, row, state.mapping, user?.id, getVendorCategory, rowIndex))
           .filter((record): record is NonNullable<typeof record> => record !== null);
 
         let imported = 0;
         let skipped = Math.max(dataRows.length - records.length, 0);
         let recordsToImport = records;
 
-if (recordsToImport.length === 0) {
+        if (recordsToImport.length === 0) {
           sheetResults.push({ sheetName, targetEntity, imported: 0, skipped, error: 'No valid rows could be mapped from this sheet.' });
           toast('No valid rows could be mapped from this sheet.', 'error');
           setImportProgress({ current: targetEntity, status: 'done', imported: 0, error: sheetResults[sheetResults.length - 1]!.error });
@@ -1315,9 +1403,10 @@ if (recordsToImport.length === 0) {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
             {sheetNames.map(name => {
               const state = sheetStates[name];
-              const isHelper = !state || !state.targetEntity || state.structuralWarning || state.headers.length === 0;
+              const hasDataAndMapping = state ? getDataRows(state).length > 0 && countMappedColumns(state) >= 1 : false;
+              const isHelper = !state || isExplicitHelperSheet(name) || state.headers.length === 0 || (!hasDataAndMapping && (!state.targetEntity || !!state.structuralWarning));
               const isActive = activeSheet === name;
-              const isReady = state && state.mappingCompleteness?.isComplete && !state.structuralWarning && state.included;
+              const isReady = !isHelper && !!state && (hasDataAndMapping || (!!state.mappingCompleteness?.isComplete && state.included));
               return (
                 <button
                   key={name}
@@ -1343,7 +1432,7 @@ if (recordsToImport.length === 0) {
                   {state && state.headers.length > 0 && (
                     <span style={{ fontSize: 10, color: '#9aa4b2' }}>{state.rows.length} row{state.rows.length !== 1 ? 's' : ''}</span>
                   )}
-                  {state && state.headers.length > 0 && !state.structuralWarning && (
+                  {!isHelper && state && state.headers.length > 0 && (
                     <span style={{ fontSize: 9, fontWeight: 700, padding: '2px 6px', borderRadius: 4, background: isReady ? '#eef7f1' : '#fff5f5', color: isReady ? '#1e4d36' : '#c53030' }}>
                       {isReady ? 'Ready' : 'Needs mapping'}
                     </span>
