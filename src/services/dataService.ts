@@ -9,8 +9,8 @@ const demoStore: Record<EntityName, unknown[]> = {
 
 export const entityFields: Record<EntityName, string[]> = {
   clients: ['name', 'email', 'phone', 'company', 'address', 'notes'],
-  invoices: ['invoice_number', 'amount', 'amount_paid', 'balance_due', 'status', 'issue_date', 'due_date', 'notes', 'client_id', 'client_name'],
-  expenses: ['description', 'category', 'amount', 'date', 'notes'],
+  invoices: ['invoice_number', 'amount', 'amount_paid', 'balance_due', 'status', 'issue_date', 'due_date', 'notes', 'client_id', 'client_name', 'tva_rate', 'tva_amount'],
+  expenses: ['description', 'category', 'amount', 'date', 'notes', 'tva_rate', 'tva_amount'],
   orders: ['product', 'quantity', 'total', 'status', 'order_date', 'notes', 'client_id', 'client_name'],
   payments: ['invoice_id', 'amount', 'payment_date', 'payment_method', 'reference', 'notes'],
 };

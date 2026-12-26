@@ -71,7 +71,7 @@ export function AnalyticsPage() {
   const expenses = useEntity<Expense>('expenses');
   const clients = useEntity<Client>('clients');
   const orders = useEntity<Order>('orders');
-  const { formatCurrency, formatDate: formatDatePref, language } = usePreferences();
+  const { currency = 'USD', formatCurrency, formatDate: formatDatePref, language } = usePreferences();
   const { user, isDemo } = useAuth();
   const { state: billingState } = useBilling();
   const navigate = useNavigate();
@@ -117,7 +117,7 @@ export function AnalyticsPage() {
     period,
     period === 'custom' ? customStart : undefined,
     period === 'custom' ? customEnd : undefined,
-    'USD',
+    currency,
     language,
     now,
   );

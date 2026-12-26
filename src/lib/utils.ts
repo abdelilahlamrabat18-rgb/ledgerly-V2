@@ -6,18 +6,60 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-export function createCurrencyFormatter(locale: string, currency: string) {
-  return (value: number | null | undefined) => {
+function formatGroupedNumber(value: number, groupSep: string, decimalSep: string, decimals = 2): string {
+  const fixed = Math.abs(value).toFixed(decimals);
+  const [intPart, decPart] = fixed.split('.');
+  const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, groupSep);
+  return decimals > 0 ? `${grouped}${decimalSep}${decPart}` : grouped;
+}
+
+export function formatMoney(value: number | null | undefined, currency = 'USD', locale = 'en-US'): string {
+  const num = Number.isFinite(Number(value)) ? Number(value) : 0;
+  const code = String(currency || 'USD').trim().toUpperCase();
+  const sign = num < 0 ? '-' : '';
+  if (code === 'MAD') {
+    return `${sign}${formatGroupedNumber(num, ' ', ',', 2)} DH`;
+  }
+  if (code === 'EUR') {
+    return `${sign}${formatGroupedNumber(num, ' ', ',', 2)} €`;
+  }
+  if (code === 'USD') {
+    return `${sign}$${formatGroupedNumber(num, ',', '.', 2)}`;
+  }
+  if (code === 'GBP') {
+    return `${sign}£${formatGroupedNumber(num, ',', '.', 2)}`;
+  }
+  try {
     return new Intl.NumberFormat(locale, {
       style: 'currency',
-      currency,
-      maximumFractionDigits: 0,
-    }).format(value || 0);
-  };
+      currency: code,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(num);
+  } catch {
+    return `${sign}${formatGroupedNumber(num, ' ', ',', 2)} ${code}`;
+  }
+}
+
+export function formatCompactCurrency(value: number | null | undefined, currency = 'USD'): string {
+  const num = Number.isFinite(Number(value)) ? Number(value) : 0;
+  const code = String(currency || 'USD').trim().toUpperCase();
+  const abs = Math.abs(num);
+  const sign = num < 0 ? '-' : '';
+  const compact = abs >= 1000 ? `${Math.round(abs / 100) / 10}k` : String(Math.round(abs));
+  if (code === 'MAD') return `${sign}${compact} DH`;
+  if (code === 'EUR') return `${sign}${compact} €`;
+  if (code === 'USD') return `${sign}$${compact}`;
+  if (code === 'GBP') return `${sign}£${compact}`;
+  return `${sign}${compact} ${code}`;
+}
+
+export function createCurrencyFormatter(locale: string, currency: string) {
+  return (value: number | null | undefined) => formatMoney(value, currency, locale);
 }
 
 export function formatCurrency(value: number | null | undefined, locale = 'en-US', currency = 'USD') {
-  return new Intl.NumberFormat(locale, { style: 'currency', currency, maximumFractionDigits: 0 }).format(value || 0);
+  return formatMoney(value, currency, locale);
 }
 
 export function formatDate(value: string | null | undefined, withYear = false) {

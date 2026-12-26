@@ -1,4 +1,4 @@
-import { Bell, Building2, Check, Globe, LockKeyhole, Mail, MapPin, UserRound } from 'lucide-react';
+import { Bell, Building2, Check, Globe, LockKeyhole, Mail, Play, Trash2, UserRound } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useToast } from '../../context/ToastContext';
 import { usePreferences } from '../../context/PreferencesContext';
@@ -6,6 +6,8 @@ import { useAuth } from '../../context/AuthContext';
 import { useWorkspacePreset } from '../../context/WorkspacePresetContext';
 import { INDUSTRY_PRESETS } from '../../config/industryPresets';
 import type { IndustryPresetId } from '../../config/industryPresets';
+import { listEntity } from '../../services/dataService';
+import { clearSampleData, hasDemoRecords, isSampleDataActive, seedSampleData } from '../../lib/sample-data';
 
 export function SettingsPage() {
   const { user, isDemo, displayName, profile, profileLoading, profileError, updateProfile } = useAuth();
@@ -18,11 +20,14 @@ export function SettingsPage() {
   const [taxId, setTaxId] = useState(profile?.if || profile?.tax_id || '');
   const [rc, setRc] = useState(profile?.rc || '');
   const [country, setCountry] = useState(profile?.country || '');
-  const [profileCurrency, setProfileCurrency] = useState(profile?.currency || 'USD');
+  const [profileCurrency, setProfileCurrency] = useState(profile?.currency || currency || 'USD');
   const [saving, setSaving] = useState(false);
   const [notifications, setNotifications] = useState(true);
   const [currencySearch, setCurrencySearch] = useState('');
   const [showCurrencyMenu, setShowCurrencyMenu] = useState(false);
+  const [workspaceEmpty, setWorkspaceEmpty] = useState(true);
+  const [demoActive, setDemoActive] = useState(() => isSampleDataActive());
+  const [demoBusy, setDemoBusy] = useState(false);
 
   useEffect(() => {
     if (!profileLoading) {
@@ -32,13 +37,71 @@ export function SettingsPage() {
       setTaxId(profile?.if || profile?.tax_id || '');
       setRc(profile?.rc || '');
       setCountry(profile?.country || '');
-      setProfileCurrency(profile?.currency || 'USD');
+      const resolvedCurrency = profile?.currency || currency || 'USD';
+      setProfileCurrency(resolvedCurrency);
     }
-  }, [displayName, profile, profileLoading]);
+  }, [currency, displayName, profile, profileLoading]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const checkWorkspace = async () => {
+      try {
+        const [c, i, e, o] = await Promise.all([
+          listEntity<{ notes?: string | null }>('clients'),
+          listEntity<{ notes?: string | null }>('invoices'),
+          listEntity<{ notes?: string | null }>('expenses'),
+          listEntity<{ notes?: string | null }>('orders'),
+        ]);
+        if (cancelled) return;
+        const all = [...c, ...i, ...e, ...o];
+        setWorkspaceEmpty(all.length === 0);
+        setDemoActive(isSampleDataActive() || hasDemoRecords(all));
+      } catch {
+        if (!cancelled) setDemoActive(isSampleDataActive());
+      }
+    };
+    void checkWorkspace();
+    const onUpdated = () => { void checkWorkspace(); };
+    window.addEventListener('ledgerly:data-updated', onUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('ledgerly:data-updated', onUpdated);
+    };
+  }, [user?.id, isDemo]);
+
+  const handleLoadSample = async () => {
+    setDemoBusy(true);
+    try {
+      await seedSampleData(user?.id || 'demo');
+      setDemoActive(true);
+      setWorkspaceEmpty(false);
+      toast('Sample business data loaded.', 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not load sample data.', 'error');
+    } finally {
+      setDemoBusy(false);
+    }
+  };
+
+  const handleClearSample = async () => {
+    setDemoBusy(true);
+    try {
+      await clearSampleData();
+      setDemoActive(false);
+      toast('Demo data cleared.', 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not clear demo data.', 'error');
+    } finally {
+      setDemoBusy(false);
+    }
+  };
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
     setSaving(true);
+    const normalizedCurrency = (profileCurrency.trim() || 'USD').toUpperCase();
+    // Always persist currency locally so formatting works immediately even without a DB column/row.
+    setCurrency(normalizedCurrency);
     const result = await updateProfile({ 
       name: name.trim() || null, 
       business_name: businessName.trim() || null,
@@ -47,10 +110,10 @@ export function SettingsPage() {
       tax_id: taxId.trim() || null,
       rc: rc.trim() || null,
       country: country.trim() || null,
-      currency: profileCurrency.trim() || null,
+      currency: profileCurrency.trim().toUpperCase() || null,
     });
     setSaving(false);
-    if (result.error) toast(result.error.message, 'error');
+    if (result.error) toast(`${result.error.message} Currency preference was still saved locally.`, 'error');
     else toast('Settings saved.');
   }
 
@@ -101,13 +164,13 @@ export function SettingsPage() {
                 <option value="DE">Germany</option>
                 <option value="ES">Spain</option>
               </select></label>
-              <label className="form-field"><span className="form-label">Default currency</span><select className="form-select" value={profileCurrency} onChange={(e) => setProfileCurrency(e.target.value)}>
-                <option value="USD">USD – US Dollar</option>
-                <option value="EUR">EUR – Euro</option>
-                <option value="MAD">MAD – Moroccan Dirham</option>
+              <label className="form-field"><span className="form-label">Default currency</span><select className="form-select" value={profileCurrency} onChange={(e) => { const next = e.target.value; setProfileCurrency(next); setCurrency(next); }}>
+                <option value="MAD">MAD – Moroccan Dirham (DH)</option>
+                <option value="EUR">EUR – Euro (€)</option>
+                <option value="USD">USD – US Dollar ($)</option>
+                <option value="GBP">GBP – British Pound (£)</option>
                 <option value="AED">AED – UAE Dirham</option>
                 <option value="SAR">SAR – Saudi Riyal</option>
-                <option value="GBP">GBP – British Pound</option>
                 <option value="CAD">CAD – Canadian Dollar</option>
               </select></label>
             </div>
@@ -144,7 +207,7 @@ export function SettingsPage() {
                         return (
                           <button
                             key={code}
-                            onClick={() => { setCurrency(code); setShowCurrencyMenu(false); setCurrencySearch(''); }}
+                            onClick={() => { setCurrency(code); setProfileCurrency(code); setShowCurrencyMenu(false); setCurrencySearch(''); }}
                             style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', background: currency === code ? '#f2fbf7' : 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: currency === code ? '#1e4d36' : '#3d4852', borderRadius: 6, textAlign: 'left' }}
                           >
                             <span>{displayName}</span>
@@ -221,6 +284,36 @@ export function SettingsPage() {
               </button>
             );
           })}
+        </div>
+      </section>
+      <section className="card" style={{ marginTop: 18 }}>
+        <div className="card-header">
+          <div>
+            <h2 className="card-title">Sample demo data</h2>
+            <p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>Populate realistic sample clients, invoices, orders, and expenses tagged with [demo] so you can explore charts immediately.</p>
+          </div>
+          <Play size={17} color="#9ba5b3" />
+        </div>
+        <div style={{ padding: 20, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+          <p style={{ margin: 0, color: '#667385', fontSize: 12 }}>
+            {demoActive
+              ? 'Demo records are currently loaded in your workspace. Clear them anytime to keep only your real data.'
+              : workspaceEmpty
+                ? 'Your workspace is empty. Load sample data to preview dashboards and analytics.'
+                : 'Your workspace already has records. You can still load sample records tagged with [demo] and remove them later.'}
+          </p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {!demoActive && (
+              <button type="button" className="button button-primary" disabled={demoBusy} onClick={() => void handleLoadSample()}>
+                <Play size={14} /> {demoBusy ? 'Loading…' : 'Load Sample Business Data'}
+              </button>
+            )}
+            {demoActive && (
+              <button type="button" className="button button-secondary" disabled={demoBusy} onClick={() => void handleClearSample()} style={{ color: '#c53030', borderColor: '#f5c2c7' }}>
+                <Trash2 size={14} /> {demoBusy ? 'Clearing…' : 'Clear Demo Data'}
+              </button>
+            )}
+          </div>
         </div>
       </section>
       <section className="card" style={{ marginTop: 18 }}>

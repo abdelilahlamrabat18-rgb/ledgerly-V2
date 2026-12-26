@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { format } from 'date-fns';
+import { AuthContext } from './AuthContext';
+import { formatMoney } from '../lib/utils';
 
 export type SupportedLanguage = 'en' | 'fr' | 'ar';
 export type SupportedCurrency = string;
@@ -70,8 +72,17 @@ const SUPPORTED_LANGUAGES = [
 ];
 
 export function PreferencesProvider({ children }: { children: ReactNode }) {
+  const auth = useContext(AuthContext);
   const [prefs, setPrefs] = useState<PreferencesState>(() => loadPreferences());
   const [supportedCurrencies] = useState<SupportedCurrency[]>(() => getSupportedCurrencies());
+
+  // Sync workspace default currency from profile when loaded (keeping localStorage fallback).
+  const profileCurrency = auth?.profile?.currency?.trim().toUpperCase();
+  useEffect(() => {
+    if (profileCurrency) {
+      setPrefs(p => (p.currency === profileCurrency ? p : { ...p, currency: profileCurrency }));
+    }
+  }, [profileCurrency]);
 
   useEffect(() => {
     savePreferences(prefs);
@@ -96,11 +107,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   };
 
   const formatCurrency = (value: number | null | undefined) => {
-    return new Intl.NumberFormat(prefs.language, {
-      style: 'currency',
-      currency: prefs.currency,
-      maximumFractionDigits: 0,
-    }).format(value || 0);
+    return formatMoney(value, prefs.currency, prefs.language);
   };
 
   const formatDate = (date: string | undefined, short?: boolean) => {

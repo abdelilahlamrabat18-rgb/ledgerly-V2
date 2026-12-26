@@ -6,9 +6,10 @@ import { seedSampleData, clearSampleData, isSampleDataActive } from '../../lib/s
 
 interface SampleDataBannerProps {
   onDataSeeded?: () => void;
+  onDataCleared?: () => void;
 }
 
-export function SampleDataBanner({ onDataSeeded }: SampleDataBannerProps = {}) {
+export function SampleDataBanner({ onDataSeeded, onDataCleared }: SampleDataBannerProps = {}) {
   const { language } = usePreferences();
   const { toast } = useToast();
   const [dismissed, setDismissed] = useState(false);
@@ -58,6 +59,7 @@ export function SampleDataBanner({ onDataSeeded }: SampleDataBannerProps = {}) {
         'Données de démo supprimées.',
         'تم مسح البيانات التجريبية.'
       ), 'success');
+      onDataCleared?.();
     } catch (err) {
       toast(t(
         'Could not clear sample data. Please try again.',
@@ -81,8 +83,8 @@ export function SampleDataBanner({ onDataSeeded }: SampleDataBannerProps = {}) {
     "Découvrez Ledgerly avec des clients, factures, dépenses et commandes déjà chargés.",
     'شاهد كيف يبدو تطبيق Ledgerly مع العملاء والفواتير والنفقات والطلبات المحملة مسبقاً.'
   );
-  const seedLabel = seeding ? t('Loading…', 'Chargement…', 'جاري التحميل…') : t('Explore with Sample Data', 'Explorer avec les données de démo', 'استكشف باستخدام البيانات التجريبية');
-  const clearLabel = clearing ? t('Clearing…', 'Suppression…', 'جاري المسح…') : t('Clear Sample Data', 'Supprimer les données de démo', 'مسح البيانات التجريبية');
+  const seedLabel = seeding ? t('Loading…', 'Chargement…', 'جاري التحميل…') : t('Load Sample Business Data', 'Charger les données de démo', 'تحميل بيانات تجريبية');
+  const clearLabel = clearing ? t('Clearing…', 'Suppression…', 'جاري المسح…') : t('Clear Demo Data', 'Effacer les données démo', 'مسح البيانات التجريبية');
   const dismissLabel = t('Dismiss', 'Ignorer', 'تجاهل');
 
   return (

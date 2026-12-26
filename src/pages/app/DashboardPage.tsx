@@ -13,21 +13,22 @@ import { useAuth } from '../../context/AuthContext';
 import { usePreferences } from '../../context/PreferencesContext';
 import { useEntity } from '../../hooks/useBusinessData';
 import type { Client, Expense, Invoice, Order } from '../../types';
-import { formatDate, parseISO, subDays, startOfDay, endOfDay, startOfMonth, endOfMonth, today } from '../../lib/utils';
+import { formatDate, formatCompactCurrency, parseISO, subDays, startOfDay, endOfDay, startOfMonth, endOfMonth, today } from '../../lib/utils';
 import { buildCashFlow, hasCashFlowData, parseRecordDate } from '../../lib/analytics';
 import { profitResult } from '../../lib/metrics';
-import { seedSampleData, isSampleDataActive } from '../../lib/sample-data';
+import { seedSampleData, clearSampleData, hasDemoRecords, isSampleDataActive } from '../../lib/sample-data';
 import { useToast } from '../../context/ToastContext';
 
 export function DashboardPage() {
-  const { displayName, isDemo } = useAuth();
-  const { formatCurrency, language } = usePreferences();
+  const { user, displayName, isDemo } = useAuth();
+  const { currency = 'USD', formatCurrency, language } = usePreferences();
   const { toast } = useToast();
   const clients = useEntity<Client>('clients');
   const invoices = useEntity<Invoice>('invoices');
   const expenses = useEntity<Expense>('expenses');
   const orders = useEntity<Order>('orders');
   const [seeding, setSeeding] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const loading = clients.loading || invoices.loading || expenses.loading || orders.loading;
   const error = clients.error || invoices.error || expenses.error || orders.error;
 
@@ -40,11 +41,12 @@ export function DashboardPage() {
   };
 
   const isEmpty = clients.items.length === 0 && invoices.items.length === 0 && expenses.items.length === 0 && orders.items.length === 0;
+  const sampleActive = isSampleDataActive() || hasDemoRecords([...clients.items, ...invoices.items, ...expenses.items, ...orders.items]);
 
   const handleSeedSample = async () => {
     setSeeding(true);
     try {
-      await seedSampleData('demo');
+      await seedSampleData(user?.id || 'demo');
       toast('Sample workspace loaded — explore the dashboard.', 'success');
       void clients.refresh();
       void invoices.refresh();
@@ -55,6 +57,23 @@ export function DashboardPage() {
       toast(`Could not load sample data: ${err instanceof Error ? err.message : 'unknown error'}. Please try again.`, 'error');
     } finally {
       setSeeding(false);
+    }
+  };
+
+  const handleClearSample = async () => {
+    setClearing(true);
+    try {
+      await clearSampleData();
+      toast('Demo data cleared.', 'success');
+      void clients.refresh();
+      void invoices.refresh();
+      void expenses.refresh();
+      void orders.refresh();
+    } catch (err) {
+      console.error('[ledgerly][dashboard] clear sample data failed', err);
+      toast(`Could not clear demo data: ${err instanceof Error ? err.message : 'unknown error'}. Please try again.`, 'error');
+    } finally {
+      setClearing(false);
     }
   };
 
@@ -129,9 +148,12 @@ export function DashboardPage() {
 
   if (loading) return <main className="page-wrap"><LoadingState /></main>;
   return <main className="page-wrap">
-    <div className="page-heading"><div><p className="eyebrow">Overview · {todayLabel}</p><h1 className="page-title">{greetingTitle}</h1><p className="page-subtitle">Here's what's happening across your business today.</p></div><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><Link className="button button-primary" to="/app/google-sheets"><ArrowUpRight size={15} /> Sync your sheet</Link><button className="button button-secondary" disabled={seeding} onClick={handleSeedSample} style={{ fontWeight: 600 }}>{seeding ? <Play size={14} style={{ marginRight: 6 }} /> : <Play size={14} style={{ marginRight: 6 }} />}Explore with Sample Data</button></div></div>
+    <div className="page-heading"><div><p className="eyebrow">Overview · {todayLabel}</p><h1 className="page-title">{greetingTitle}</h1><p className="page-subtitle">Here's what's happening across your business today.</p></div><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><Link className="button button-primary" to="/app/google-sheets"><ArrowUpRight size={15} /> Sync your sheet</Link>{isEmpty && !sampleActive && <button className="button button-secondary" disabled={seeding} onClick={handleSeedSample} style={{ fontWeight: 600 }}><Play size={14} style={{ marginRight: 6 }} />{seeding ? 'Loading…' : 'Load Sample Business Data'}</button>}{sampleActive && <button className="button button-secondary" disabled={clearing} onClick={handleClearSample} style={{ fontWeight: 600, color: '#c53030', borderColor: '#f5c2c7' }}>{clearing ? 'Clearing…' : 'Clear Demo Data'}</button>}</div></div>
     {error && <PageError message={error} onRetry={() => { void clients.refresh(); void invoices.refresh(); void expenses.refresh(); void orders.refresh(); }} />}
-    <SampleDataBanner onDataSeeded={() => { void clients.refresh(); void invoices.refresh(); void expenses.refresh(); void orders.refresh(); }} />
+    <SampleDataBanner
+      onDataSeeded={() => { void clients.refresh(); void invoices.refresh(); void expenses.refresh(); void orders.refresh(); }}
+      onDataCleared={() => { void clients.refresh(); void invoices.refresh(); void expenses.refresh(); void orders.refresh(); }}
+    />
     <div className="stats-grid">
       <MetricCard label="Total clients" value={String(clients.items.length)} detail={`${clients.items.length} ${clients.items.length === 1 ? 'client' : 'clients'} in your workspace`} icon={BriefcaseBusiness} tone="purple" />
       <MetricCard label="Paid revenue (30d)" value={formatCurrency(revenue)} detail={`${paidInvoices.length} paid ${paidInvoices.length === 1 ? 'invoice' : 'invoices'} recorded`} icon={DollarSign} tone="green" trailing={<DeltaIndicator delta={revenueDelta} />} />
@@ -146,7 +168,7 @@ export function DashboardPage() {
     <TVASummaryCard invoices={invoices.items} expenses={expenses.items} />
     <div className="dashboard-grid">
       <section className="card"><div className="card-header"><div><h2 className="card-title">Cash flow</h2><p className="page-subtitle" style={{ marginTop: 4, fontSize: 10 }}>Paid invoices and recorded expenses · last 6 months</p></div><Link className="card-link" to="/app/analytics">View analytics</Link></div>
-        {hasChartData ? <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><AreaChart data={chartData} margin={{ top: 5, right: 17, left: -15, bottom: 0 }}><defs><linearGradient id="incomeFill" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#8d7cf1" stopOpacity={.2} /><stop offset="95%" stopColor="#8d7cf1" stopOpacity={0} /></linearGradient><linearGradient id="expenseFill" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#f59b64" stopOpacity={.16} /><stop offset="95%" stopColor="#f59b64" stopOpacity={0} /></linearGradient></defs><CartesianGrid vertical={false} /><XAxis dataKey="month" tickLine={false} axisLine={false} /><YAxis tickLine={false} axisLine={false} tickFormatter={(value) => value >= 1000 ? `$${Math.round(value / 100) / 10}k` : `$${value}`} /><Tooltip formatter={(value) => formatCurrency(Number(value))} contentStyle={{ border: '1px solid #e8ebf1', borderRadius: 8, fontSize: 11 }} /><Area type="monotone" dataKey="income" name="Paid revenue" stroke="#725cea" fill="url(#incomeFill)" strokeWidth={2} /><Area type="monotone" dataKey="expenses" name="Expenses" stroke="#f59b64" fill="url(#expenseFill)" strokeWidth={2} /></AreaChart></ResponsiveContainer></div> : <ChartEmptyState onSeed={handleSeedSample} seeding={seeding} />}
+        {hasChartData ? <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><AreaChart data={chartData} margin={{ top: 5, right: 17, left: -15, bottom: 0 }}><defs><linearGradient id="incomeFill" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#8d7cf1" stopOpacity={.2} /><stop offset="95%" stopColor="#8d7cf1" stopOpacity={0} /></linearGradient><linearGradient id="expenseFill" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#f59b64" stopOpacity={.16} /><stop offset="95%" stopColor="#f59b64" stopOpacity={0} /></linearGradient></defs><CartesianGrid vertical={false} /><XAxis dataKey="month" tickLine={false} axisLine={false} /><YAxis tickLine={false} axisLine={false} tickFormatter={(value) => formatCompactCurrency(Number(value), currency)} /><Tooltip formatter={(value) => formatCurrency(Number(value))} contentStyle={{ border: '1px solid #e8ebf1', borderRadius: 8, fontSize: 11 }} /><Area type="monotone" dataKey="income" name="Paid revenue" stroke="#725cea" fill="url(#incomeFill)" strokeWidth={2} /><Area type="monotone" dataKey="expenses" name="Expenses" stroke="#f59b64" fill="url(#expenseFill)" strokeWidth={2} /></AreaChart></ResponsiveContainer></div> : <ChartEmptyState onSeed={handleSeedSample} seeding={seeding} />}
       </section>
       <section className="card"><div className="card-header"><h2 className="card-title">Recent invoices</h2><Link className="card-link" to="/app/invoices">View all</Link></div><div className="recent-list">        {recentInvoices.length ? recentInvoices.map((invoice) => <div className="recent-row" key={invoice.id}><div className="recent-icon"><FileText size={14} /></div><div className="recent-copy"><strong>{invoice.invoice_number}</strong><span>{invoice.client?.company || invoice.client?.name || 'Unassigned client'}</span></div><div style={{ textAlign: 'right' }}><div className="recent-amount">{formatCurrency(invoice.amount)}</div><div style={{ marginTop: 4 }}><StatusPill status={invoice.status} /></div></div></div>) : <div className="empty-state"><p>No invoices yet.</p><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}><Link className="card-link" to="/app/invoices">Add your first invoice</Link><button className="card-link" onClick={handleSeedSample} disabled={seeding} style={{ fontWeight: 600 }}>{seeding ? 'Loading…' : 'Explore with Sample Data'}</button></div></div>}</div></section>
     </div>
@@ -158,5 +180,5 @@ export function DashboardPage() {
 }
 
 function ChartEmptyState({ onSeed, seeding }: { onSeed: () => void; seeding: boolean }) {
-  return <div className="chart-empty-state"><div className="empty-icon"><Receipt size={18} /></div><strong>No data available yet</strong><p>Record paid invoices or expenses to see your cash flow.</p><button className="button button-primary" style={{ marginTop: 10, fontSize: 12 }} disabled={seeding} onClick={onSeed}>{seeding ? 'Loading…' : 'Explore with Sample Data'}</button></div>;
+  return <div className="chart-empty-state"><div className="empty-icon"><Receipt size={18} /></div><strong>No data available yet</strong><p>Record paid invoices or expenses to see your cash flow.</p><button className="button button-primary" style={{ marginTop: 10, fontSize: 12 }} disabled={seeding} onClick={onSeed}>{seeding ? 'Loading…' : 'Load Sample Business Data'}</button></div>;
 }

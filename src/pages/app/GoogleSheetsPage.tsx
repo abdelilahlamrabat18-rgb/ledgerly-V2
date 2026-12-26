@@ -462,17 +462,55 @@ function normalizeOrderStatus(raw: string): 'pending' | 'processing' | 'complete
   return 'pending';
 }
 
-function mapRecord(target: EntityName, headers: string[], row: string[], mapping: Record<string, string>, userId?: string, getVendorCategory?: (description: string) => string | undefined, rowIndex?: number) {
+type SplitColumns = {
+  clientName: string | null;
+  service: string | null;
+  amount: string | null;
+  tva: string | null;
+  status: string | null;
+  date: string | null;
+  notes: string | null;
+};
+
+function findHeaderByAliases(headers: string[], aliases: string[]): string | null {
+  const normalizedAliases = aliases.map(normalizeHeader);
+  const idx = headers.findIndex((h) => {
+    const nh = normalizeHeader(h);
+    return Boolean(nh) && normalizedAliases.includes(nh);
+  });
+  return idx >= 0 ? headers[idx] : null;
+}
+
+function detectSplitColumns(headers: string[], mapping: Record<string, string>): SplitColumns {
+  return {
+    clientName: mapping.name || findHeaderByAliases(headers, ['client', 'clientname', 'customer', 'customername', 'nom', 'businessname']),
+    service: findHeaderByAliases(headers, ['prestation', 'service', 'services', 'description', 'designation', 'product', 'libelle', 'item', 'servicedescription']),
+    amount: findHeaderByAliases(headers, ['montant', 'montanttotal', 'amount', 'total', 'price', 'prix', 'grandtotal', 'lineamount']),
+    tva: findHeaderByAliases(headers, ['tva', 'vat', 'tax', 'taxrate', 'tauxtva']),
+    status: findHeaderByAliases(headers, ['paye', 'status', 'statut', 'paymentstatus', 'paiement']),
+    date: findHeaderByAliases(headers, ['date', 'issuedate', 'invoicedate', 'orderdate']),
+    notes: mapping.notes || findHeaderByAliases(headers, ['statutnotes', 'notes', 'note', 'remarques', 'commentaires', 'comments']),
+  };
+}
+
+function rawCellValue(row: string[], headers: string[], header: string | null): string {
+  if (!header) return '';
+  const idx = headers.indexOf(header);
+  return idx < 0 ? '' : String(row[idx] ?? '').trim();
+}
+
+function mapRecord(target: EntityName, headers: string[], row: string[], mapping: Record<string, string>, userId?: string, getVendorCategory?: (description: string) => string | undefined, rowIndex?: number, defaultCurrency = 'USD') {
   const get = (field: string) => rowValue(row, headers, mapping, field);
   const opt = (field: string) => { const v = get(field); return v || null; };
   const common: Record<string, unknown> = userId ? { user_id: userId } : {};
+  const fallbackCurrency = String(defaultCurrency || 'USD').trim().toUpperCase() || 'USD';
   const allEmpty = row.every((c) => !String(c || '').trim());
   if (allEmpty) return null;
   const hasAnyMappedValue = Object.keys(mapping).some((field) => get(field) !== '');
   if (!hasAnyMappedValue) return null;
   if (target === 'clients') {
     const name = get('name') || get('company') || get('email') || get('phone') || 'Imported Client';
-    return { ...common, name, email: opt('email'), phone: opt('phone'), company: opt('company') || name, address: opt('address'), notes: opt('notes'), currency: opt('currency') || 'USD' };
+    return { ...common, name, email: opt('email'), phone: opt('phone'), company: opt('company') || name, address: opt('address'), notes: opt('notes'), currency: opt('currency') || fallbackCurrency };
   }
   if (target === 'invoices') {
     const invoiceNumber = get('invoice_number') || `INV-${Date.now()}-${rowIndex !== undefined ? rowIndex + 1 : Math.random().toString(36).slice(2, 6)}`;
@@ -480,14 +518,14 @@ function mapRecord(target: EntityName, headers: string[], row: string[], mapping
     const amount = parsedAmount !== null && parsedAmount >= 0 ? parsedAmount : 0;
     const status = normalizeInvoiceStatus(get('status'));
     const clientId = get('client_id');
-    return { ...common, invoice_number: invoiceNumber, amount, status, issue_date: parseDate(get('issue_date') || get('date')) || todayIso(), due_date: get('due_date') ? parseDate(get('due_date')) : null, notes: opt('notes'), currency: opt('currency') || 'USD', tax_rate: parseAmount(get('tax_rate')) ?? 0, ...(clientId ? { client_id: clientId } : {}) };
+    return { ...common, invoice_number: invoiceNumber, amount, status, issue_date: parseDate(get('issue_date') || get('date')) || todayIso(), due_date: get('due_date') ? parseDate(get('due_date')) : null, notes: opt('notes'), currency: opt('currency') || fallbackCurrency, tax_rate: parseAmount(get('tax_rate')) ?? 0, ...(clientId ? { client_id: clientId } : {}) };
   }
   if (target === 'expenses') {
     const description = get('description') || get('name') || get('category') || 'Imported expense';
     const parsedAmount = parseAmount(get('amount'));
     const amount = parsedAmount !== null && parsedAmount >= 0 ? parsedAmount : 0;
     const vendorCategory = getVendorCategory ? getVendorCategory(description) : undefined;
-    return { ...common, description, category: get('category') || vendorCategory || 'Other', amount, date: parseDate(get('date')) || todayIso(), notes: opt('notes'), currency: opt('currency') || 'USD' };
+    return { ...common, description, category: get('category') || vendorCategory || 'Other', amount, date: parseDate(get('date')) || todayIso(), notes: opt('notes'), currency: opt('currency') || fallbackCurrency };
   }
   const product = get('product') || get('description') || get('name') || get('client_name') || 'Imported order';
   const parsedTotal = parseAmount(get('total') || get('amount'));
@@ -496,7 +534,7 @@ function mapRecord(target: EntityName, headers: string[], row: string[], mapping
   const quantity = Math.max(1, Math.floor(parsedQuantity !== null && parsedQuantity > 0 ? parsedQuantity : 1));
   const status = normalizeOrderStatus(get('status'));
   const clientId = get('client_id');
-  return { ...common, product, quantity, total, status, order_date: parseDate(get('order_date') || get('date')) || todayIso(), notes: opt('notes'), currency: opt('currency') || 'USD', ...(clientId ? { client_id: clientId } : {}) };
+  return { ...common, product, quantity, total, status, order_date: parseDate(get('order_date') || get('date')) || todayIso(), notes: opt('notes'), currency: opt('currency') || fallbackCurrency, ...(clientId ? { client_id: clientId } : {}) };
 }
 
 function parseAmount(value: string) {
@@ -655,7 +693,8 @@ function analyzeHygiene(target: EntityName, headers: string[], rows: string[][],
 export function GoogleSheetsPage() {
   const { toast } = useToast();
   const { user } = useAuth();
-  const { getVendorCategory, setVendorCategory } = usePreferences();
+  const { currency = 'USD', getVendorCategory, setVendorCategory } = usePreferences();
+  const defaultCurrency = String(currency || 'USD').trim().toUpperCase() || 'USD';
   const { recordUsage, getUsage } = useNotifications();
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -673,6 +712,8 @@ export function GoogleSheetsPage() {
   const [activeSheet, setActiveSheet] = useState<string | null>(null);
   const [sheetStates, setSheetStates] = useState<Record<string, SheetState>>({});
   const [skipDuplicates, setSkipDuplicates] = useState(true);
+  const [splitCreateLinked, setSplitCreateLinked] = useState(false);
+  const [splitLinkedEntity, setSplitLinkedEntity] = useState<'invoices' | 'orders'>('invoices');
   const [showUnmappedOnly, setShowUnmappedOnly] = useState(false);
   const [showRawPreview, setShowRawPreview] = useState(false);
 
@@ -1240,7 +1281,7 @@ for (const sheetName of readyNames) {
 
         const dataRows = getDataRows(state);
         const records = dataRows
-          .map((row, rowIndex) => mapRecord(targetEntity, state.headers, row, state.mapping, user?.id, getVendorCategory, rowIndex))
+          .map((row, rowIndex) => mapRecord(targetEntity, state.headers, row, state.mapping, user?.id, getVendorCategory, rowIndex, defaultCurrency))
           .filter((record): record is NonNullable<typeof record> => record !== null);
 
         let imported = 0;
@@ -1305,6 +1346,125 @@ for (const sheetName of readyNames) {
             recordIds: (inserted as Array<{ id?: string }>).map((record) => String(record.id || '')).filter(Boolean),
           };
           newImportSources.push(source);
+
+          // Smart Split-Entity Import: when importing Clients with service/amount columns, also create linked Invoices or Orders.
+          if (splitCreateLinked && targetEntity === 'clients') {
+            const splitCols = detectSplitColumns(state.headers, state.mapping);
+            if (splitCols.service || splitCols.amount) {
+              const clientIdByName = new Map<string, string>();
+              for (const rec of inserted as Array<{ id?: string; name?: string }>) {
+                const key = String(rec.name || '').trim().toLowerCase();
+                if (key && rec.id) clientIdByName.set(key, String(rec.id));
+              }
+              if (clientIdByName.size < dataRows.length) {
+                try {
+                  const existingClients = await listEntity<{ id?: string; name?: string }>('clients');
+                  for (const ec of existingClients) {
+                    const key = String(ec.name || '').trim().toLowerCase();
+                    if (key && ec.id && !clientIdByName.has(key)) clientIdByName.set(key, String(ec.id));
+                  }
+                } catch {
+                  // Continue linking with newly inserted client IDs only.
+                }
+              }
+
+              const linkedRecords: Record<string, unknown>[] = [];
+              const batchStamp = Date.now();
+              dataRows.forEach((row, rowIndex) => {
+                const serviceText = rawCellValue(row, state.headers, splitCols.service);
+                const amountText = rawCellValue(row, state.headers, splitCols.amount);
+                const parsedAmt = parseAmount(amountText);
+                if (!serviceText && (parsedAmt === null || parsedAmt < 0)) return;
+                const amount = parsedAmt !== null && parsedAmt >= 0 ? parsedAmt : 0;
+                const clientName = rawCellValue(row, state.headers, splitCols.clientName);
+                const linkedClientId = clientName ? clientIdByName.get(clientName.toLowerCase()) : undefined;
+                const rawTva = rawCellValue(row, state.headers, splitCols.tva);
+                const tvaNum = parseAmount(rawTva);
+                const tvaRate = tvaNum !== null && tvaNum >= 0 ? `${tvaNum}%` : null;
+                const tvaAmount = tvaNum !== null && tvaNum >= 0 ? Math.round(amount * (tvaNum / 100) * 100) / 100 : null;
+                const rawStatus = rawCellValue(row, state.headers, splitCols.status);
+                const rawDate = rawCellValue(row, state.headers, splitCols.date);
+                const parsedDate = parseDate(rawDate) || todayIso();
+                const originalNotes = rawCellValue(row, state.headers, splitCols.notes);
+                const noteParts = [
+                  serviceText || '',
+                  tvaRate ? `TVA ${tvaRate}` : '',
+                  originalNotes || '',
+                ].filter(Boolean);
+                const combinedNotes = noteParts.length ? noteParts.join(' · ') : null;
+
+                if (splitLinkedEntity === 'invoices') {
+                  const invStatus = normalizeInvoiceStatus(rawStatus);
+                  const isPaid = invStatus === 'paid';
+                  linkedRecords.push({
+                    ...(user?.id ? { user_id: user.id } : {}),
+                    ...(linkedClientId ? { client_id: linkedClientId } : {}),
+                    invoice_number: `INV-${batchStamp}-${rowIndex + 1}`,
+                    amount,
+                    amount_paid: isPaid ? amount : 0,
+                    balance_due: isPaid ? 0 : amount,
+                    status: invStatus,
+                    issue_date: parsedDate,
+                    due_date: null,
+                    notes: combinedNotes,
+                    currency: defaultCurrency,
+                    ...(tvaRate ? { tva_rate: tvaRate } : {}),
+                    ...(tvaAmount !== null ? { tva_amount: tvaAmount } : {}),
+                  });
+                } else {
+                  linkedRecords.push({
+                    ...(user?.id ? { user_id: user.id } : {}),
+                    ...(linkedClientId ? { client_id: linkedClientId } : {}),
+                    product: serviceText || clientName || 'Imported service',
+                    quantity: 1,
+                    total: amount,
+                    status: normalizeOrderStatus(rawStatus),
+                    order_date: parsedDate,
+                    notes: combinedNotes,
+                    currency: defaultCurrency,
+                  });
+                }
+              });
+
+              if (linkedRecords.length > 0) {
+                try {
+                  const linkedInserted = await createEntitiesBatch(splitLinkedEntity, linkedRecords, user?.id);
+                  const linkedCount = Array.isArray(linkedInserted) ? linkedInserted.length : 0;
+                  totalImported += linkedCount;
+                  sheetResults.push({
+                    sheetName: `${sheetName} → ${splitLinkedEntity === 'invoices' ? 'Invoices' : 'Orders'}`,
+                    targetEntity: splitLinkedEntity,
+                    imported: linkedCount,
+                    skipped: Math.max(dataRows.length - linkedRecords.length, 0),
+                    error: null,
+                  });
+                  if (linkedCount > 0) {
+                    newImportSources.push({
+                      batchId: `import-linked-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+                      fileName: fileName || 'File',
+                      sheetName: `${sheetName} (linked ${splitLinkedEntity})`,
+                      targetEntity: splitLinkedEntity,
+                      rowCount: linkedCount,
+                      importedAt: new Date().toISOString(),
+                      status: 'active',
+                      recordIds: (linkedInserted as Array<{ id?: string }>).map((r) => String(r.id || '')).filter(Boolean),
+                    });
+                  }
+                } catch (linkedErr) {
+                  const msg = linkedErr instanceof Error ? linkedErr.message : `Failed to create linked ${splitLinkedEntity}.`;
+                  console.error('[ledgerly][import] linked entity insert failed', { splitLinkedEntity, sheetName, error: linkedErr });
+                  toast(msg, 'error');
+                  sheetResults.push({
+                    sheetName: `${sheetName} → ${splitLinkedEntity === 'invoices' ? 'Invoices' : 'Orders'}`,
+                    targetEntity: splitLinkedEntity,
+                    imported: 0,
+                    skipped: linkedRecords.length,
+                    error: msg,
+                  });
+                }
+              }
+            }
+          }
         } catch (err) {
           const message = err instanceof Error ? err.message : `Import failed for ${sheetName}.`;
           console.error('[ledgerly][import] batch insert failed', { targetTable: targetEntity, sheetName, authUserId: user?.id, error: err });
@@ -1512,6 +1672,42 @@ for (const sheetName of readyNames) {
               <div style={{ marginTop: 10, padding: 8, background: '#fff5f5', border: '1px solid #e95f67', borderRadius: 6, fontSize: 11, color: '#c53030' }}>{mappingError}</div>
             )}
 
+            {activeSheetState.targetEntity === 'clients' && (() => {
+              const splitCols = detectSplitColumns(activeHeaders, getMappingForSheet(activeSheet));
+              if (!splitCols.service && !splitCols.amount) return null;
+              const detectedSummary = [
+                splitCols.service ? `Service: "${splitCols.service}"` : null,
+                splitCols.amount ? `Amount: "${splitCols.amount}"` : null,
+                splitCols.tva ? `TVA: "${splitCols.tva}"` : null,
+                splitCols.status ? `Status: "${splitCols.status}"` : null,
+              ].filter(Boolean).join(' · ');
+              return (
+                <div style={{ marginTop: 12, padding: 12, background: '#f8fafc', border: '1px solid #e8ebf1', borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                  <div>
+                    <label style={{ fontSize: 12, color: '#2d3748', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
+                      <input type="checkbox" checked={splitCreateLinked} onChange={(e) => setSplitCreateLinked(e.target.checked)} style={{ accentColor: '#2db47a' }} />
+                      Also create linked Invoice / Order when amount &amp; service columns are mapped
+                    </label>
+                    {detectedSummary && (
+                      <div style={{ fontSize: 10, color: '#718096', marginTop: 4, marginLeft: 22 }}>
+                        Detected: {detectedSummary} · Default currency: {defaultCurrency}
+                      </div>
+                    )}
+                  </div>
+                  {splitCreateLinked && (
+                    <select
+                      value={splitLinkedEntity}
+                      onChange={(e) => setSplitLinkedEntity(e.target.value as 'invoices' | 'orders')}
+                      style={{ padding: '6px 10px', fontSize: 11, border: '1px solid #d7deea', borderRadius: 6, background: '#fff' }}
+                    >
+                      <option value="invoices">Create linked Invoices</option>
+                      <option value="orders">Create linked Orders</option>
+                    </select>
+                  )}
+                </div>
+              );
+            })()}
+
             <div style={{ marginTop: 16, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <label style={{ fontSize: 11, color: '#718096', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
                 <input type="checkbox" checked={skipDuplicates} onChange={(e) => setSkipDuplicates(e.target.checked)} style={{ accentColor: '#2db47a' }} />
@@ -1597,7 +1793,7 @@ for (const sheetName of readyNames) {
           {readySheets.map(({ sheetName, targetEntity, state }) => {
             const dataRows = getDataRows(state);
             const mappedCount = dataRows.reduce((count, row, rowIndex) => (
-              mapRecord(targetEntity, state.headers, row, state.mapping, user?.id, getVendorCategory, rowIndex) ? count + 1 : count
+              mapRecord(targetEntity, state.headers, row, state.mapping, user?.id, getVendorCategory, rowIndex, defaultCurrency) ? count + 1 : count
             ), 0);
             const estimatedSkipped = Math.max(dataRows.length - mappedCount, 0);
             const sheetResult = importResult?.sheets.find(s => s.sheetName === sheetName && s.targetEntity === targetEntity);

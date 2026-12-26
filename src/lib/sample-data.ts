@@ -1,9 +1,13 @@
-import type { Client, EntityName, Expense, Invoice, Order, Payment } from '../types';
-import { createEntitiesBatch, deleteEntity } from '../services/dataService';
-import { today } from '../lib/utils';
+import type { Client, EntityName, Expense, Invoice, Order } from '../types';
+import { createEntitiesBatch, deleteEntity, listEntity } from '../services/dataService';
 
+export const DEMO_MARKER = '[demo]';
 const SAMPLE_FLAG_KEY = 'ledgerly:sample-data-active';
 const SAMPLE_ID_PREFIX = 'sample-';
+
+export function hasDemoRecords(records: Array<{ notes?: string | null }>): boolean {
+  return records.some((r) => typeof r.notes === 'string' && r.notes.toLowerCase().includes(DEMO_MARKER));
+}
 
 const now = new Date();
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -24,8 +28,8 @@ export const SAMPLE_CLIENTS: Client[] = [
     phone: '(415) 555-0182',
     company: 'Northstar Studio',
     address: 'San Francisco, CA',
-    notes: 'Prefers email invoicing.',
-    created_at: isoDate(-45),
+    notes: 'Prefers email invoicing. [demo]',
+    created_at: isoDate(-135),
     updated_at: isoDate(-30),
   },
   {
@@ -36,8 +40,8 @@ export const SAMPLE_CLIENTS: Client[] = [
     phone: '(212) 555-0134',
     company: 'Fieldwork Co.',
     address: 'Brooklyn, NY',
-    notes: 'Net-15 terms.',
-    created_at: isoDate(-40),
+    notes: 'Net-15 terms. [demo]',
+    created_at: isoDate(-110),
     updated_at: isoDate(-25),
 
   },
@@ -49,8 +53,8 @@ export const SAMPLE_CLIENTS: Client[] = [
     phone: '(312) 555-0198',
     company: 'Apex Wellness',
     address: 'Chicago, IL',
-    notes: null,
-    created_at: isoDate(-35),
+    notes: 'Wellness retainer client. [demo]',
+    created_at: isoDate(-85),
     updated_at: isoDate(-10),
 
   },
@@ -62,8 +66,8 @@ export const SAMPLE_CLIENTS: Client[] = [
     phone: '(206) 555-0128',
     company: 'Goodform Design',
     address: 'Seattle, WA',
-    notes: 'Quarterly billing.',
-    created_at: isoDate(-20),
+    notes: 'Quarterly billing. [demo]',
+    created_at: isoDate(-60),
     updated_at: isoDate(-5),
 
   },
@@ -75,8 +79,8 @@ export const SAMPLE_CLIENTS: Client[] = [
     phone: '(512) 555-0166',
     company: 'Common Thread',
     address: 'Austin, TX',
-    notes: null,
-    created_at: isoDate(-15),
+    notes: 'Nonprofit campaign partner. [demo]',
+    created_at: isoDate(-30),
     updated_at: isoDate(-2),
 
   },
@@ -95,9 +99,9 @@ export const SAMPLE_INVOICES: Invoice[] = [
     status: 'paid',
     issue_date: isoDate(-40),
     due_date: isoDate(-10),
-    notes: 'Website redesign — final.',
-    created_at: isoDate(-40),
-    updated_at: isoDate(-5),
+    notes: 'Website redesign — final. [demo]',
+    created_at: isoDate(-125),
+    updated_at: isoDate(-100),
   },
   {
     id: `${SAMPLE_ID_PREFIX}invoice-2`,
@@ -111,7 +115,7 @@ export const SAMPLE_INVOICES: Invoice[] = [
     status: 'pending',
     issue_date: isoDate(-20),
     due_date: isoDate(10),
-    notes: 'Monthly retainer — March.',
+    notes: 'Monthly retainer — March. [demo]',
     created_at: isoDate(-20),
     updated_at: isoDate(-20),
   },
@@ -127,7 +131,7 @@ export const SAMPLE_INVOICES: Invoice[] = [
     status: 'overdue',
     issue_date: isoDate(-50),
     due_date: isoDate(-20),
-    notes: 'Wellness campaign — overdue.',
+    notes: 'Wellness campaign — overdue. [demo]',
     created_at: isoDate(-50),
     updated_at: isoDate(-20),
   },
@@ -141,11 +145,11 @@ export const SAMPLE_INVOICES: Invoice[] = [
     amount_paid: 1900,
     balance_due: 0,
     status: 'paid',
-    issue_date: isoDate(-25),
-    due_date: isoDate(5),
-    notes: 'Product photography.',
-    created_at: isoDate(-25),
-    updated_at: isoDate(-5),
+    issue_date: isoDate(-75),
+    due_date: isoDate(-45),
+    notes: 'Product photography. [demo]',
+    created_at: isoDate(-75),
+    updated_at: isoDate(-45),
   },
   {
     id: `${SAMPLE_ID_PREFIX}invoice-5`,
@@ -159,9 +163,25 @@ export const SAMPLE_INVOICES: Invoice[] = [
     status: 'pending',
     issue_date: isoDate(-10),
     due_date: isoDate(20),
-    notes: 'Content sprint — partial.',
+    notes: 'Content sprint — partial. [demo]',
     created_at: isoDate(-10),
     updated_at: isoDate(-3),
+  },
+  {
+    id: `${SAMPLE_ID_PREFIX}invoice-6`,
+    user_id: sampleUserId,
+    client_id: `${SAMPLE_ID_PREFIX}client-1`,
+    client: { name: 'Nora Martinez', company: 'Northstar Studio' },
+    invoice_number: 'INV-2006',
+    amount: 6500,
+    amount_paid: 6500,
+    balance_due: 0,
+    status: 'paid',
+    issue_date: isoDate(-14),
+    due_date: isoDate(16),
+    notes: 'Growth advisory sprint. [demo]',
+    created_at: isoDate(-14),
+    updated_at: isoDate(-7),
   },
 ];
 
@@ -173,8 +193,8 @@ export const SAMPLE_EXPENSES: Expense[] = [
     category: 'Software',
     amount: 79,
     date: isoDate(-25),
-    notes: 'Monthly subscription.',
-    created_at: isoDate(-25),
+    notes: 'Monthly subscription. [demo]',
+    created_at: isoDate(-120),
   },
   {
     id: `${SAMPLE_ID_PREFIX}expense-2`,
@@ -182,9 +202,9 @@ export const SAMPLE_EXPENSES: Expense[] = [
     description: 'Coworking membership',
     category: 'Workspace',
     amount: 320,
-    date: isoDate(-20),
-    notes: 'Desk + meeting rooms.',
-    created_at: isoDate(-20),
+    date: isoDate(-70),
+    notes: 'Desk + meeting rooms. [demo]',
+    created_at: isoDate(-70),
   },
   {
     id: `${SAMPLE_ID_PREFIX}expense-3`,
@@ -192,9 +212,9 @@ export const SAMPLE_EXPENSES: Expense[] = [
     description: 'Client lunch — Northstar',
     category: 'Meals',
     amount: 146,
-    date: isoDate(-15),
-    notes: 'Project kickoff lunch.',
-    created_at: isoDate(-15),
+    date: isoDate(-18),
+    notes: 'Project kickoff lunch. [demo]',
+    created_at: isoDate(-18),
   },
   {
     id: `${SAMPLE_ID_PREFIX}expense-4`,
@@ -203,7 +223,7 @@ export const SAMPLE_EXPENSES: Expense[] = [
     category: 'Software',
     amount: 112,
     date: isoDate(-12),
-    notes: 'ledgerlyhq.app + 2 domains.',
+    notes: 'ledgerlyhq.app + 2 domains. [demo]',
     created_at: isoDate(-12),
   },
   {
@@ -213,7 +233,7 @@ export const SAMPLE_EXPENSES: Expense[] = [
     category: 'Office',
     amount: 68,
     date: isoDate(-8),
-    notes: null,
+    notes: 'Toner and paper. [demo]',
     created_at: isoDate(-8),
   },
 ];
@@ -229,7 +249,7 @@ export const SAMPLE_ORDERS: Order[] = [
     total: 4850,
     status: 'completed',
     order_date: isoDate(-30),
-    notes: 'Phase 1 complete.',
+    notes: 'Phase 1 complete. [demo]',
     created_at: isoDate(-30),
   },
   {
@@ -242,7 +262,7 @@ export const SAMPLE_ORDERS: Order[] = [
     total: 2750,
     status: 'processing',
     order_date: isoDate(-18),
-    notes: 'In drafting.',
+    notes: 'In drafting. [demo]',
     created_at: isoDate(-18),
   },
   {
@@ -255,7 +275,7 @@ export const SAMPLE_ORDERS: Order[] = [
     total: 3200,
     status: 'pending',
     order_date: isoDate(-12),
-    notes: 'Approved, starting soon.',
+    notes: 'Approved, starting soon. [demo]',
     created_at: isoDate(-12),
   },
   {
@@ -268,7 +288,7 @@ export const SAMPLE_ORDERS: Order[] = [
     total: 1900,
     status: 'completed',
     order_date: isoDate(-8),
-    notes: 'Delivered.',
+    notes: 'Delivered. [demo]',
     created_at: isoDate(-8),
   },
 ];
@@ -402,10 +422,21 @@ export async function seedSampleData(userId: string): Promise<Record<EntityName,
  * (demo mode) or deletes via Supabase (remote mode). Clears tracking flags.
  */
 export async function clearSampleData(): Promise<void> {
-  const entities: EntityName[] = ['clients', 'invoices', 'expenses', 'orders'];
+  // Delete children referencing clients first, then clients.
+  const entities: EntityName[] = ['invoices', 'orders', 'expenses', 'clients'];
   for (const entity of entities) {
-    const ids = sampleIdsOf(entity);
-    for (const id of ids) {
+    const idsToDelete = new Set<string>(sampleIdsOf(entity));
+    try {
+      const existing = await listEntity<{ id?: string; notes?: string | null }>(entity);
+      for (const record of existing) {
+        if (record.id && typeof record.notes === 'string' && record.notes.toLowerCase().includes(DEMO_MARKER)) {
+          idsToDelete.add(String(record.id));
+        }
+      }
+    } catch {
+      // Proceed with tracked IDs only.
+    }
+    for (const id of idsToDelete) {
       try { await deleteEntity(entity, id); } catch {}
     }
     saveSampleIds(entity, new Set());
