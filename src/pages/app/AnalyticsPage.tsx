@@ -237,6 +237,40 @@ export function AnalyticsPage() {
       <MetricCard label={t('TVA deductible', 'TVA déductible', 'الضريبة القابلة للخصم')} value={formatCurrency(tax.deductibleTotal)} detail={t('Tax on expenses', 'Taxe sur les dépenses', 'ضريبة على المصروفات')} icon={FileText} tone="orange" />
       <MetricCard label={t('Net tax balance', 'Solde TVA net', 'صافي رصيد الضريبة')} value={formatCurrency(tax.netTaxBalance)} detail={tax.netTaxBalance >= 0 ? t('Collected exceeds deductible', 'La collecte dépasse la déduction', 'التحصيل يتجاوز الخصم') : t('Deductible exceeds collected', 'La déduction dépasse la collecte', 'الخصم يتجاوز التحصيل')} icon={Clock} tone={tax.netTaxBalance >= 0 ? 'green' : 'orange'} />
     </div>
+    <section className="card" style={{ marginTop: 18, border: '1px solid #e8ebf1', background: '#fbfdff' }}>
+      <div className="card-header"><div><h2 className="card-title">{t('Business insights summary', 'Résumé des insights business', 'ملخص رؤى العمل')}</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>{t('Key figures at a glance for the selected period.', 'Chiffres clés en un coup d\'œil pour la période sélectionnée.', 'الأرقام الرئيسية بنظرة واحدة للفترة المختارة.')}</p></div></div>
+      <div style={{ padding: 16, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+        <div style={{ border: '1px solid #e8ebf1', borderRadius: 10, padding: 14, background: '#fff' }}>
+          <div style={{ fontSize: 10, color: '#9aa4b2', textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 8 }}>{t('Top client', 'Meilleur client', 'أفضل عميل')}</div>
+          {breakdowns.topClients.length ? (
+            <div>
+              <div style={{ fontSize: 16, fontWeight: 800, color: '#1a202c' }}>{breakdowns.topClients[0].name}</div>
+              <div style={{ fontSize: 13, fontWeight: 700, color: '#2db47a', marginTop: 4 }}>{formatCurrency(breakdowns.topClients[0].revenue)}</div>
+              <div style={{ fontSize: 11, color: '#718096', marginTop: 4 }}>{breakdowns.topClients[0].invoiceCount} invoice{breakdowns.topClients[0].invoiceCount !== 1 ? 's' : ''}</div>
+            </div>
+          ) : (
+            <div style={{ fontSize: 13, color: '#718096' }}>{t('No paid invoices', 'Aucune facture payée', 'لا توجد فواتير مدفوعة')}</div>
+          )}
+        </div>
+        <div style={{ border: '1px solid #e8ebf1', borderRadius: 10, padding: 14, background: '#fff' }}>
+          <div style={{ fontSize: 10, color: '#9aa4b2', textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 8 }}>{t('Unpaid balance (overdue)', 'Solde impayé (en retard)', 'الرصيد غير المدفوع (متأخر)')}</div>
+          <div style={{ fontSize: 20, fontWeight: 800, color: breakdowns.overdueBalance > 0 ? '#c53030' : '#2db47a', marginBottom: 4 }}>{formatCurrency(breakdowns.overdueBalance)}</div>
+          <div style={{ fontSize: 11, color: '#718096' }}>{t('Across overdue and unpaid invoices', 'Sur les factures en retard et impayées', 'عبر الفواتير المتأخرة وغير المدفوعة')}</div>
+        </div>
+        <div style={{ border: '1px solid #e8ebf1', borderRadius: 10, padding: 14, background: '#fff' }}>
+          <div style={{ fontSize: 10, color: '#9aa4b2', textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 8 }}>{t('Highest expense category', 'Catégorie de dépenses la plus élevée', 'أعلى فئة مصروفات')}</div>
+          {breakdowns.topExpenseCategories.length ? (
+            <div>
+              <div style={{ fontSize: 16, fontWeight: 800, color: '#1a202c' }}>{breakdowns.topExpenseCategories[0].category}</div>
+              <div style={{ fontSize: 13, fontWeight: 700, color: '#b7791f', marginTop: 4 }}>{formatCurrency(breakdowns.topExpenseCategories[0].total)}</div>
+              <div style={{ fontSize: 11, color: '#718096', marginTop: 4 }}>{breakdowns.topExpenseCategories[0].count} entr{breakdowns.topExpenseCategories[0].count === 1 ? 'y' : 'ies'}</div>
+            </div>
+          ) : (
+            <div style={{ fontSize: 13, color: '#718096' }}>{t('No expenses', 'Aucune dépense', 'لا توجد مصروفات')}</div>
+          )}
+        </div>
+      </div>
+    </section>
     <section className="card" style={{ marginTop: 18 }}>
       <div className="card-header"><div><h2 className="card-title">{t('Top clients by revenue', 'Meilleurs clients par revenus', 'أفضل العملاء حسب الإيرادات')}</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>{t('Clients ranked by paid invoice revenue in the selected period.', 'Clients classés par revenu de factures payées sur la période sélectionnée.', 'العملاء مصنفون حسب إيرادات الفواتير المدفوعة خلال الفترة المختارة.')}</p></div></div>
       <div style={{ padding: 16 }}>

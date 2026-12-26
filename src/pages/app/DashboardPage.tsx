@@ -132,6 +132,40 @@ export function DashboardPage() {
   const outstanding = openInvoices.reduce((sum, invoice) => sum + Number(invoice.amount || 0), 0);
   const netCashflow = revenue - expenseTotal;
   const profit = profitResult(revenue, expenseTotal);
+
+  // Collection rate: paid revenue vs total billed revenue
+  const totalBilled = invoices.items.reduce((sum, inv) => sum + Number(inv.amount || 0), 0);
+  const collectionRate = totalBilled > 0 ? (revenue / totalBilled) * 100 : 0;
+
+  // MoM revenue delta: this month paid vs last month paid
+  const nowM = new Date();
+  const thisMonthStart = startOfMonth(nowM);
+  const lastMonthEnd = new Date(thisMonthStart.getTime() - 1);
+  const lastMonthStart = startOfMonth(lastMonthEnd);
+  const thisMonthPaid = invoices.items.filter((inv) => {
+    if (inv.status !== 'paid') return false;
+    const d = parseRecordDate(inv.issue_date);
+    return d && d >= thisMonthStart && d <= endOfDay(nowM);
+  }).reduce((sum, inv) => sum + Number(inv.amount || 0), 0);
+  const lastMonthPaid = invoices.items.filter((inv) => {
+    if (inv.status !== 'paid') return false;
+    const d = parseRecordDate(inv.issue_date);
+    return d && d >= lastMonthStart && d <= lastMonthEnd;
+  }).reduce((sum, inv) => sum + Number(inv.amount || 0), 0);
+  const momRevenueDelta = lastMonthPaid > 0 ? ((thisMonthPaid - lastMonthPaid) / lastMonthPaid) * 100 : 0;
+
+  // Top 5 clients by paid revenue
+  const clientRevenue = new Map<string, { name: string; revenue: number }>();
+  invoices.items.filter((inv) => inv.status === 'paid').forEach((inv) => {
+    const client = clients.items.find((c) => c.id === inv.client_id);
+    const name = client?.company || client?.name || 'Unassigned client';
+    const prev = clientRevenue.get(inv.client_id || 'unassigned') || { name, revenue: 0 };
+    clientRevenue.set(inv.client_id || 'unassigned', { name, revenue: prev.revenue + Number(inv.amount || 0) });
+  });
+  const top5Clients = Array.from(clientRevenue.values())
+    .sort((a, b) => b.revenue - a.revenue)
+    .slice(0, 5);
+
   const monthlyExpenseAvg = expenseTotal / 12 || 0;
   const runwayMonths = monthlyExpenseAvg > 0 ? Math.max(0, (revenue / monthlyExpenseAvg)).toFixed(1) : '∞';
   const recentInvoices = invoices.items.slice(0, 4);
@@ -179,6 +213,33 @@ export function DashboardPage() {
       <MetricCard label={t('Profit margin %', 'Marge bénéficiaire %', 'هامش الربح %')} value={profit.netProfitMargin.toFixed(1)} detail={`${profit.netProfitMargin.toFixed(1)} ${t('% of revenue kept as profit', '% du revenu conservé comme bénéfice', '% من الإيرادات المحتفظ بها كربح')}`} icon={Percent} tone="blue" />
       <MetricCard label="Runway" value={runwayMonths === '∞' ? '∞' : `${runwayMonths} months`} detail={monthlyExpenseAvg > 0 ? `At ${formatCurrency(monthlyExpenseAvg)}/month avg expense rate` : 'No expense data'} icon={Wallet} tone="purple" />
     </div>
+    <div className="stats-grid" style={{ marginTop: 12 }}>
+      <MetricCard label={t('Collection rate %', 'Taux de recouvrement %', 'نسبة التحصيل %')} value={collectionRate.toFixed(1)} detail={`${revenue} collected of ${totalBilled} billed`} icon={Percent} tone={collectionRate >= 80 ? 'green' : collectionRate >= 50 ? 'blue' : 'orange'} />
+      <MetricCard label={t('MoM revenue', 'Revenu MoM', 'الإيرادات شهر مقابل شهر')} value={formatCurrency(thisMonthPaid)} detail={lastMonthPaid > 0 ? `${formatDelta(momRevenueDelta)} ${t('vs last month', 'vs le mois dernier', 'مقارنة بالشهر الماضي')}` : 'No prior month data'} icon={TrendingUp} tone={momRevenueDelta >= 0 ? 'green' : 'orange'} trailing={<DeltaIndicator delta={momRevenueDelta} />} />
+    </div>
+    {top5Clients.length > 0 && (
+      <section className="card" style={{ marginTop: 12 }}>
+        <div className="card-header"><div><h2 className="card-title">{t('Top 5 clients by revenue', 'Top 5 clients par revenus', 'أفضل 5 عملاء حسب الإيرادات')}</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>{t('Ranked by paid invoice revenue.', 'Classés par chiffre d\'affaires des factures payées.', 'مصنفون حسب إيرادات الفواتير المدفوعة.')}</p></div></div>
+        <div style={{ padding: 16 }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+            <thead>
+              <tr style={{ borderBottom: '2px solid #1a202c' }}>
+                <th style={{ textAlign: 'left', padding: '8px 0', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em' }}>{t('Client', 'Client', 'العميل')}</th>
+                <th style={{ textAlign: 'right', padding: '8px 0', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em' }}>{t('Revenue', 'Revenus', 'الإيرادات')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {top5Clients.map((c) => (
+                <tr key={c.name} style={{ borderBottom: '1px solid #e8ebf1' }}>
+                  <td style={{ padding: '8px 0', verticalAlign: 'top' }}>{c.name}</td>
+                  <td style={{ textAlign: 'right', padding: '8px 0', verticalAlign: 'top' }}>{formatCurrency(c.revenue)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    )}
     <TVASummaryCard invoices={invoices.items} expenses={expenses.items} />
     {followUpInvoices.length > 0 && (
       <section className="card" style={{ marginTop: 12 }}>
