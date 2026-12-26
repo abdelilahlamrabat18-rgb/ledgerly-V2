@@ -14,13 +14,13 @@ import {
 export function BillingPage() {
   const { isDemo } = useAuth();
   const { user } = useAuth();
-  const { state, loading, error, hasCoreAccess, refresh, trialDaysRemaining } = useBilling();
+  const { state, loading, error, hasCoreAccess, refresh, trialDaysRemaining, plan: resolvedPlan } = useBilling();
   const [paddleReady, setPaddleReady] = useState<boolean>(isPaddleInitialized());
   const [paddleInitializing, setPaddleInitializing] = useState<boolean>(isPaddleInitializing());
   const [paddleError, setPaddleError] = useState<string | null>(getPaddleInitError());
 
   const trial = state?.trial ?? null;
-  const planId = (trial?.plan ?? 'starter') as 'starter' | 'pro';
+  const planId = ((resolvedPlan ?? trial?.plan) ?? 'starter') as 'starter' | 'pro';
   const plan = getPlan(planId);
 
   const openPaddleUpgrade = async () => {
@@ -87,7 +87,7 @@ export function BillingPage() {
         <div className="card-header"><div><h2 className="card-title">Current plan</h2><p className="page-subtitle" style={{ fontSize: 10, marginTop: 4 }}>What your workspace has access to right now.</p></div></div>
         <div style={{ padding: '3px 20px 12px' }}>
           <div className="settings-row">
-            <div className="settings-row-copy"><strong>Plan</strong><span>{trial?.plan || plan.name}</span></div>
+            <div className="settings-row-copy"><strong>Plan</strong><span>{plan.name}</span></div>
             <span style={{ color: '#2db47a', fontSize: 10, fontWeight: 800 }}>{trial ? trial.entitlement : `Paddle · ${plan.name}`}</span>
           </div>
           <div className="settings-row">

@@ -401,38 +401,52 @@ function rowValue(row: string[], headers: string[], mapping: Record<string, stri
   return index < 0 ? '' : String(row[index] ?? '').trim();
 }
 
+function todayIso() { return new Date().toISOString().slice(0, 10); }
 function mapRecord(target: EntityName, headers: string[], row: string[], mapping: Record<string, string>, userId?: string, getVendorCategory?: (description: string) => string | undefined) {
   const get = (field: string) => rowValue(row, headers, mapping, field);
   const opt = (field: string) => { const v = get(field); return v || null; };
   const common: Record<string, unknown> = userId ? { user_id: userId } : {};
+  const allEmpty = row.every((c) => !String(c || '').trim());
+  if (allEmpty) return null;
   if (target === 'clients') {
-    const name = get('name');
-    return name ? { ...common, name, email: opt('email'), phone: opt('phone'), company: opt('company'), address: opt('address'), notes: opt('notes') } : null;
+    const name = get('name') || 'Imported Client';
+    const amount = parseAmount(get('amount'));
+    if (!get('name') && (amount === null || amount < 0)) return null;
+    return { ...common, name, email: opt('email'), phone: opt('phone'), company: opt('company') || name, address: opt('address'), notes: opt('notes'), currency: opt('currency') || 'USD' };
   }
   if (target === 'invoices') {
-    const invoiceNumber = get('invoice_number');
+    const invoiceNumber = get('invoice_number') || `INV-${Date.now()}`;
     const amount = parseAmount(get('amount'));
-    if (!invoiceNumber || amount === null || amount < 0) return null;
+    if (amount === null || amount < 0) {
+      if (!get('name') && !get('description') && !get('product')) return null;
+      return { ...common, invoice_number: invoiceNumber, amount: 0, status: 'paid', issue_date: parseDate(get('issue_date')) || todayIso(), due_date: get('due_date') ? parseDate(get('due_date')) : null, notes: opt('notes'), currency: opt('currency') || 'USD', tax_rate: parseAmount(get('tax_rate')) ?? 0 };
+    }
     const validStatus = ['draft', 'pending', 'paid', 'overdue', 'cancelled'];
     const status = get('status').toLowerCase();
     const clientId = get('client_id');
-    return { ...common, invoice_number: invoiceNumber, amount, status: validStatus.includes(status) ? status : 'draft', issue_date: parseDate(get('issue_date')), due_date: get('due_date') ? parseDate(get('due_date')) : null, notes: opt('notes'), ...(clientId ? { client_id: clientId } : {}) };
+    return { ...common, invoice_number: invoiceNumber, amount, status: validStatus.includes(status) ? status : 'paid', issue_date: parseDate(get('issue_date')) || todayIso(), due_date: get('due_date') ? parseDate(get('due_date')) : null, notes: opt('notes'), currency: opt('currency') || 'USD', tax_rate: parseAmount(get('tax_rate')) ?? 0, ...(clientId ? { client_id: clientId } : {}) };
   }
   if (target === 'expenses') {
-    const description = get('description');
+    const description = get('description') || get('name') || 'Imported expense';
     const amount = parseAmount(get('amount'));
-    if (!description || amount === null || amount < 0) return null;
+    if (amount === null || amount < 0) {
+      if (!get('name') && !get('description') && !get('product')) return null;
+      return { ...common, description, category: get('category') || 'Other', amount: 0, date: parseDate(get('date')) || todayIso(), notes: opt('notes'), currency: opt('currency') || 'USD' };
+    }
     const vendorCategory = getVendorCategory ? getVendorCategory(description) : undefined;
-    return { ...common, description, category: get('category') || vendorCategory || 'Other', amount, date: parseDate(get('date')), notes: opt('notes') };
+    return { ...common, description, category: get('category') || vendorCategory || 'Other', amount, date: parseDate(get('date')) || todayIso(), notes: opt('notes'), currency: opt('currency') || 'USD' };
   }
-  const product = get('product');
-  const total = parseAmount(get('total'));
-  if (!product || total === null || total < 0) return null;
+  const product = get('product') || get('description') || get('name') || 'Imported order';
+  const total = parseAmount(get('total') || get('amount'));
+  if (total === null || total < 0) {
+    if (!get('name') && !get('description') && !get('product')) return null;
+    return { ...common, product, quantity: 1, total: 0, status: 'recorded', order_date: parseDate(get('order_date') || get('date')) || todayIso(), notes: opt('notes'), currency: opt('currency') || 'USD' };
+  }
   const quantity = parseAmount(get('quantity')) || 1;
   const validStatus = ['pending', 'processing', 'completed', 'cancelled'];
   const status = get('status').toLowerCase();
   const clientId = get('client_id');
-  return { ...common, product, quantity: Math.max(1, Math.floor(quantity)), total, status: validStatus.includes(status) ? status : 'pending', order_date: parseDate(get('order_date')), notes: opt('notes'), ...(clientId ? { client_id: clientId } : {}) };
+  return { ...common, product, quantity: Math.max(1, Math.floor(quantity)), total, status: validStatus.includes(status) ? status : 'pending', order_date: parseDate(get('order_date') || get('date')) || todayIso(), notes: opt('notes'), currency: opt('currency') || 'USD', ...(clientId ? { client_id: clientId } : {}) };
 }
 
 function parseAmount(value: string) {
@@ -902,13 +916,12 @@ export function GoogleSheetsPage() {
     });
   }, [sheetNames, sheetStates]);
 
-  const readySheetNames = useMemo(() => {
+const readySheetNames = useMemo(() => {
     return entitySheets.filter(name => {
       const state = sheetStates[name];
-      return state && state.mappingCompleteness?.isComplete && !state.structuralWarning && state.included;
+      return state && state.headers.length > 0 && (state.rows?.length ?? 0) > 0 && state.included;
     });
   }, [sheetNames, sheetStates]);
-
   const canProceedToReview = readySheetNames.length > 0;
 
   const mappingError = useMemo(() => {
@@ -1396,6 +1409,15 @@ export function GoogleSheetsPage() {
                 <input type="checkbox" checked={skipDuplicates} onChange={(e) => setSkipDuplicates(e.target.checked)} style={{ accentColor: '#2db47a' }} />
                 Skip potential duplicates
               </label>
+              <button
+                type="button"
+                disabled={entitySheets.length === 0 || importing}
+                onClick={runBatchImport}
+                className="button"
+                style={{ fontWeight: 600 }}
+              >
+                {importing ? 'Importing…' : 'Auto-Import Now'}
+              </button>
               <button
                 type="button"
                 disabled={!canProceedToReview || importing}
