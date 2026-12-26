@@ -258,39 +258,44 @@ function normalizeHeader(value: string) {
 // Keys are entity fields; values are accepted normalized header forms.
 const HEADER_ALIASES: Partial<Record<EntityName, Record<string, string[]>>> = {
   clients: {
-    name: ['name', 'businessname', 'contactperson', 'clientname', 'fullname', 'client', 'customername', 'customer'],
-    email: ['email', 'emailaddress', 'customeremail'],
-    phone: ['phone', 'phonenumber', 'mobile', 'customerphone'],
-    company: ['company', 'companyname', 'industry', 'organization', 'location'],
-    address: ['address', 'street', 'address1', 'country', 'customeraddress'],
-    notes: ['notes', 'note', 'comments'],
+    name: ['name', 'businessname', 'contactperson', 'clientname', 'fullname', 'client', 'customername', 'customer', 'nom', 'clientnamefr'],
+    email: ['email', 'emailaddress', 'customeremail', 'mail', 'courriel', 'tel / email', 'tel/email'],
+    phone: ['phone', 'phonenumber', 'mobile', 'customerphone', 'telephone', 'tel', 'phone'],
+    company: ['company', 'companyname', 'industry', 'organization', 'location', 'societe', 'entreprise'],
+    address: ['address', 'street', 'address1', 'country', 'customeraddress', 'adresse'],
+    notes: ['notes', 'note', 'comments', 'statut / notes', 'statut/notes', 'remarques'],
   },
   invoices: {
-    invoice_number: ['invoice_number', 'invoiceid', 'invoicenumber', 'invoice', 'invno', 'invoice #', 'jobid', 'bookingid', 'orderid'],
-    amount: ['amount', 'total', 'subtotal', 'grandtotal', 'invoiceamount', 'jobtotal', 'bookingtotal'],
-    client_name: ['client_name', 'client', 'clientname', 'customername', 'customer', 'billto', 'projectname'],
+    invoice_number: ['invoice_number', 'invoiceid', 'invoicenumber', 'invoice', 'invno', 'invoice #', 'jobid', 'bookingid', 'orderid', 'numero', 'facture'],
+    amount: ['amount', 'total', 'subtotal', 'grandtotal', 'invoiceamount', 'jobtotal', 'bookingtotal', 'montant', 'montant total'],
+    client_name: ['client_name', 'client', 'clientname', 'customername', 'customer', 'billto', 'projectname', 'client'],
     client_id: ['client_id', 'clientid', 'customerid'],
-    status: ['status', 'paymentstatus', 'payment_status', 'invoicestatus', 'jobstatus', 'bookingstatus'],
-    issue_date: ['issue_date', 'issuedate', 'dateissued', 'invoicedate', 'jobdate', 'bookingdate'],
-    due_date: ['due_date', 'duedate', 'datedue'],
-    notes: ['notes', 'note', 'comments'],
+    status: ['status', 'paymentstatus', 'payment_status', 'invoicestatus', 'jobstatus', 'bookingstatus', 'statut', 'paye', 'payé', 'paiement'],
+    issue_date: ['issue_date', 'issuedate', 'dateissued', 'invoicedate', 'jobdate', 'bookingdate', 'date'],
+    due_date: ['due_date', 'duedate', 'datedue', 'echeance'],
+    tax_rate: ['tax_rate', 'taxrate', 'tva', 'vat'],
+    currency: ['currency', 'devise', 'monnaie'],
+    notes: ['notes', 'note', 'comments', 'statut / notes', 'remarques'],
   },
   expenses: {
-    description: ['description', 'vendor', 'item', 'expensedescription', 'expense', 'jobdescription', 'servicedescription'],
-    category: ['category', 'expensecategory', 'jobcategory'],
-    amount: ['amount', 'expenseamount', 'cost', 'jobcost'],
+    description: ['description', 'vendor', 'item', 'expensedescription', 'expense', 'jobdescription', 'servicedescription', 'prestation', 'designation', 'libelle'],
+    category: ['category', 'expensecategory', 'jobcategory', 'categorie'],
+    amount: ['amount', 'expenseamount', 'cost', 'jobcost', 'montant'],
     date: ['date', 'expensedate', 'transactiondate', 'jobdate'],
-    notes: ['notes', 'note', 'comments'],
+    notes: ['notes', 'note', 'comments', 'statut / notes', 'remarques'],
+    currency: ['currency', 'devise', 'monnaie'],
   },
   orders: {
-    product: ['product', 'orderid', 'order_id', 'service', 'description', 'item', 'productname', 'ordername', 'jobname', 'projectname', 'servicename'],
-    total: ['total', 'amount', 'price', 'grandtotal', 'ordertotal', 'lineamount', 'jobtotal', 'bookingtotal'],
-    quantity: ['quantity', 'qty', 'jobcount'],
-    status: ['status', 'orderstatus', 'jobstatus', 'bookingstatus'],
-    order_date: ['order_date', 'orderdate', 'date', 'orderdate', 'jobdate', 'bookingdate'],
-    client_name: ['client_name', 'client', 'clientname', 'customername', 'customer', 'projectname'],
+    product: ['product', 'orderid', 'order_id', 'service', 'description', 'item', 'productname', 'ordername', 'jobname', 'projectname', 'servicename', 'prestation'],
+    total: ['total', 'amount', 'price', 'grandtotal', 'ordertotal', 'lineamount', 'jobtotal', 'bookingtotal', 'montant'],
+    quantity: ['quantity', 'qty', 'jobcount', 'quantite'],
+    status: ['status', 'orderstatus', 'jobstatus', 'bookingstatus', 'statut', 'paye', 'payé'],
+    order_date: ['order_date', 'orderdate', 'date', 'orderdate', 'jobdate', 'bookingdate', 'date'],
+    client_name: ['client_name', 'client', 'clientname', 'customername', 'customer', 'projectname', 'client'],
     client_id: ['client_id', 'clientid', 'customerid'],
-    notes: ['notes', 'note', 'comments'],
+    notes: ['notes', 'note', 'comments', 'statut / notes', 'remarques'],
+    currency: ['currency', 'devise', 'monnaie'],
+    tax_rate: ['tax_rate', 'taxrate', 'tva', 'vat'],
   },
 };
 
@@ -450,9 +455,13 @@ function mapRecord(target: EntityName, headers: string[], row: string[], mapping
 }
 
 function parseAmount(value: string) {
-  const cleaned = String(value || '').replace(/[$,\s%]/g, '');
+  let text = String(value || '').trim();
+  // Handle percentages like "20%" -> 0.2? Keep as number 20 for tax_rate usage separately; here just number
+  const cleaned = text.replace(/[^0-9.,-]/g, '').replace(/\s/g, '');
   if (!cleaned) return null;
-  const parsed = Number(cleaned);
+  // Normalize European decimal comma
+  const normalized = cleaned.includes(',') && cleaned.includes('.') ? cleaned.replace(/,/g, '') : cleaned.replace(',', '.');
+  const parsed = Number(normalized);
   return Number.isFinite(parsed) ? parsed : null;
 }
 
@@ -1089,13 +1098,21 @@ const readySheetNames = useMemo(() => {
   }
 
   async function runBatchImport() {
-    if (readySheetNames.length === 0) {
+let readyNames = readySheetNames;
+    if (readyNames.length === 0) {
+      readyNames = entitySheets.filter(name => {
+        const s = sheetStates[name];
+        return s && (s.rows?.length ?? 0) > 0;
+      });
+    }
+    if (readyNames.length === 0) {
       setImportError('No sheets are ready to import. Map required fields for at least one sheet.');
+      toast('No eligible rows to import.', 'error');
       return;
     }
 
     // Monthly imported row limit enforcement
-    const incomingRows = readySheetNames.reduce((sum, name) => {
+    const incomingRows = readyNames.reduce((sum, name) => {
       const s = sheetStates[name];
       return sum + (s?.rows?.length ?? 0);
     }, 0);
@@ -1116,7 +1133,7 @@ const readySheetNames = useMemo(() => {
     try {
       const readySheets: Array<{ sheetName: string; targetEntity: EntityName; state: SheetState }> = [];
       for (const entityType of IMPORT_SEQUENCE) {
-        for (const sheetName of readySheetNames) {
+for (const sheetName of readyNames) {
           const state = sheetStates[sheetName];
           if (state && state.targetEntity === entityType) {
             readySheets.push({ sheetName, targetEntity: entityType, state });
