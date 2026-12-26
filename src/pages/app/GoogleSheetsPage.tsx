@@ -452,14 +452,14 @@ function normalizeInvoiceStatus(raw: string): 'draft' | 'pending' | 'paid' | 'ov
   return 'paid';
 }
 
-function normalizeOrderStatus(raw: string): 'pending' | 'processing' | 'completed' | 'cancelled' | 'recorded' {
+function normalizeOrderStatus(raw: string): 'pending' | 'processing' | 'completed' | 'cancelled' {
   const s = normalizeHeader(raw);
-  if (!s) return 'recorded';
+  if (!s) return 'pending';
   if (['pending', 'enattente', 'non', 'no', 'false', '0', 'impaye'].includes(s)) return 'pending';
   if (['processing', 'encours'].includes(s)) return 'processing';
   if (['completed', 'done', 'termine', 'livre', 'paid', 'paye', 'oui', 'yes', 'true', '1', 'ok'].includes(s)) return 'completed';
   if (['cancelled', 'canceled', 'annule'].includes(s)) return 'cancelled';
-  return 'recorded';
+  return 'pending';
 }
 
 function mapRecord(target: EntityName, headers: string[], row: string[], mapping: Record<string, string>, userId?: string, getVendorCategory?: (description: string) => string | undefined, rowIndex?: number) {
@@ -1569,15 +1569,24 @@ for (const sheetName of readyNames) {
 
   // Step 3: Review & Import
   function renderReviewStep() {
+    let readyNames = readySheetNames;
+    if (readyNames.length === 0) {
+      readyNames = entitySheets.filter(name => {
+        const s = sheetStates[name];
+        return s && getDataRows(s).length > 0 && countMappedColumns(s) >= 1;
+      });
+    }
     const readySheets: Array<{ sheetName: string; targetEntity: EntityName; state: SheetState }> = [];
     for (const entityType of IMPORT_SEQUENCE) {
-      for (const sheetName of readySheetNames) {
+      for (const sheetName of readyNames) {
         const state = sheetStates[sheetName];
         if (state && state.targetEntity === entityType) {
           readySheets.push({ sheetName, targetEntity: entityType, state });
         }
       }
     }
+    const hasSheetsWithRows = readySheets.some(({ state }) => getDataRows(state).length > 0);
+    const hasImportErrors = Boolean(importResult?.sheets.some(s => s.error));
 
     return (
       <section className="card" style={{ padding: 24 }}>
@@ -1586,11 +1595,15 @@ for (const sheetName of readyNames) {
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 20 }}>
           {readySheets.map(({ sheetName, targetEntity, state }) => {
-            const dataRows = state.rows.filter((row) => row.some((cell) => String(cell || '').trim()));
+            const dataRows = getDataRows(state);
+            const mappedCount = dataRows.reduce((count, row, rowIndex) => (
+              mapRecord(targetEntity, state.headers, row, state.mapping, user?.id, getVendorCategory, rowIndex) ? count + 1 : count
+            ), 0);
+            const estimatedSkipped = Math.max(dataRows.length - mappedCount, 0);
             const sheetResult = importResult?.sheets.find(s => s.sheetName === sheetName && s.targetEntity === targetEntity);
+            const skippedCount = sheetResult ? sheetResult.skipped : estimatedSkipped;
             const isCurrent = importProgress?.current === targetEntity;
             const isDone = importProgress?.status === 'done' && importProgress?.current === targetEntity;
-            const progressPct = isDone ? 100 : (isCurrent ? 50 : 0);
             return (
               <div key={sheetName} style={{ border: '1px solid #e8ebf1', borderRadius: 8, padding: 14, background: '#fff' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
@@ -1605,7 +1618,7 @@ for (const sheetName of readyNames) {
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, fontSize: 11, color: '#718096', marginBottom: 8 }}>
                   <div><div style={{ fontWeight: 700, color: '#2d3748' }}>{dataRows.length}</div>rows</div>
                   <div><div style={{ fontWeight: 700, color: '#2d3748' }}>{sheetResult?.imported ?? 0}</div>imported</div>
-                  <div><div style={{ fontWeight: 700, color: '#2d3748' }}>{sheetResult?.skipped ?? 0}</div>skipped</div>
+                  <div><div style={{ fontWeight: 700, color: '#2d3748' }}>{skippedCount}</div>skipped</div>
                   <div><div style={{ fontWeight: 700, color: sheetResult?.error ? '#c53030' : '#2db47a' }}>{sheetResult?.error ? 'Failed' : (sheetResult ? 'Ready' : 'Pending')}</div>status</div>
                 </div>
                 {sheetResult?.error && (
@@ -1630,13 +1643,18 @@ for (const sheetName of readyNames) {
           <div style={{ marginBottom: 16, padding: 10, background: '#fff5f5', border: '1px solid #e95f67', borderRadius: 6, fontSize: 12, color: '#c53030' }}>{importError}</div>
         )}
 
-        <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+        <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
           <button type="button" onClick={() => setImportStep('match')} className="button button-ghost" disabled={importing}>Back to mapping</button>
+          {!importing && importResult && (
+            <button type="button" className="button button-secondary" onClick={resetToUpload} style={{ fontWeight: 600 }}>Import another file</button>
+          )}
           {importing && (
             <button type="button" className="button button-primary" disabled style={{ fontWeight: 600 }}>Importing…</button>
           )}
-          {!importing && importResult && (
-            <button type="button" className="button button-primary" onClick={resetToUpload} style={{ fontWeight: 600 }}>Import another file</button>
+          {!importing && hasSheetsWithRows && (
+            <button type="button" className="button button-primary" onClick={runBatchImport} style={{ fontWeight: 600 }}>
+              {hasImportErrors ? 'Retry Import' : 'Confirm & Import'}
+            </button>
           )}
         </div>
       </section>
