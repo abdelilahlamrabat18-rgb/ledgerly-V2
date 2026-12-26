@@ -1,4 +1,4 @@
-import { FileText, Pencil, Plus, Search, Trash2, Download, ChevronDown, ChevronUp, Check, X, Calendar, DollarSign, User, Save, Edit2, Phone, Mail, Printer } from 'lucide-react';
+﻿import { FileText, Pencil, Plus, Search, Trash2, Download, ChevronDown, ChevronUp, Check, X, Calendar, DollarSign, User, Save, Edit2, Phone, Mail, Printer } from 'lucide-react';
 import { useMemo, useState, useEffect } from 'react';
 import { ConfirmDialog } from '../../components/shared/ConfirmDialog';
 import { LoadingState } from '../../components/shared/LoadingState';
@@ -43,6 +43,7 @@ export function InvoicesPage() {
   const [editForm, setEditForm] = useState<Partial<InvoiceForm>>({});
   // WhatsApp reminder / print state
   const [printTarget, setPrintTarget] = useState<Invoice | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const filtered = useMemo(() => invoices.items.filter((invoice) => (status === 'all' || invoice.status === status) && `${invoice.invoice_number} ${invoice.client?.name || ''} ${invoice.client?.company || ''}`.toLowerCase().includes(query.toLowerCase())), [invoices.items, query, status]);
 
@@ -168,7 +169,7 @@ function openEdit(invoice: Invoice) { setSelected(invoice); setForm({ invoice_nu
     ];
     const rows = filtered.map((inv) => ({
       invoice_number: inv.invoice_number,
-      client: inv.client?.company || inv.client?.name || '—',
+      client: inv.client?.company || inv.client?.name || 'â€”',
       status: inv.status,
       issue_date: inv.issue_date,
       due_date: inv.due_date || '',
@@ -178,6 +179,23 @@ function openEdit(invoice: Invoice) { setSelected(invoice); setForm({ invoice_nu
     setShowExportMenu(false);
   };
 
+  async function handleBulkDelete() {
+    setSaving(true);
+    try { for (const id of selectedIds) await invoices.remove(id); toast('Selected invoices deleted.'); setSelectedIds(new Set()); }
+    catch (err) { toast(err instanceof Error ? err.message : 'Unable to delete.', 'error'); }
+    finally { setSaving(false); }
+  }
+  function handleBulkExport() {
+    const rows = filtered.filter((i) => selectedIds.has(i.id)).map((inv) => ({ invoice_number: inv.invoice_number, client: inv.client?.company || inv.client?.name || 'â€”', status: inv.status, issue_date: inv.issue_date, due_date: inv.due_date || '', amount: formatCurrency(inv.amount) }));
+    const headers = [{ key: 'invoice_number', label: 'Invoice Number' }, { key: 'client', label: 'Client' }, { key: 'status', label: 'Status' }, { key: 'issue_date', label: 'Issue Date' }, { key: 'due_date', label: 'Due Date' }, { key: 'amount', label: 'Amount' }];
+    downloadCSV(toCSV(rows, headers), `invoices-selected-${today()}.csv`);
+  }
+  async function handleMarkAsPaid() {
+    setSaving(true);
+    try { for (const id of selectedIds) await invoices.update(id, { status: 'paid' }); toast('Selected invoices marked as paid.'); setSelectedIds(new Set()); }
+    catch (err) { toast(err instanceof Error ? err.message : 'Unable to update.', 'error'); }
+    finally { setSaving(false); }
+  }
   const total = filtered.reduce((sum, invoice) => sum + Number(invoice.amount), 0);
   const statusOptions: InvoiceStatus[] = ['draft', 'pending', 'paid', 'overdue', 'cancelled'];
 
@@ -195,7 +213,7 @@ function openEdit(invoice: Invoice) { setSelected(invoice); setForm({ invoice_nu
       <section className="card table-card">
         <div className="table-toolbar">
           <div className="table-toolbar-left">
-            <div className="inline-search"><Search size={14} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search invoices…" /></div>
+            <div className="inline-search"><Search size={14} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search invoicesâ€¦" /></div>
             <select className="filter-select" value={status} onChange={(e) => setStatus(e.target.value)}>
               <option value="all">All statuses</option>
               <option value="draft">Draft</option>
@@ -215,7 +233,14 @@ function openEdit(invoice: Invoice) { setSelected(invoice); setForm({ invoice_nu
             </div>
           </div>
         </div>
-        {invoices.loading ? <LoadingState label="Loading invoices…" /> : filtered.length === 0 ? (
+        {selectedIds.size > 0 && (
+          <div style={{ display: 'flex', gap: 8, padding: 8 }}>
+            <button className="button button-danger" onClick={() => void handleBulkDelete()} disabled={saving}>Delete Selected ({selectedIds.size})</button>
+            <button className="button button-secondary" onClick={handleBulkExport}>Export CSV</button>
+            <button className="button button-secondary" onClick={() => void handleMarkAsPaid()} disabled={saving}>Mark as Paid</button>
+          </div>
+        )}
+        {invoices.loading ? <LoadingState label="Loading invoicesâ€¦" /> : filtered.length === 0 ? (
           <div className="empty-state">
             <div className="empty-icon"><FileText size={19} /></div>
             <h3>{query || status !== 'all' ? 'No matching invoices' : 'No invoices yet'}</h3>
@@ -226,16 +251,17 @@ function openEdit(invoice: Invoice) { setSelected(invoice); setForm({ invoice_nu
           <div className="table-scroll">
             <table>
               <thead>
-                <tr><th>Invoice</th><th>Client</th><th>Issue date</th><th>Due date</th><th>Status</th><th>Amount</th><th /></tr>
+                <tr><th><input type="checkbox" checked={filtered.length > 0 && filtered.every((i) => selectedIds.has(i.id))} onChange={(e) => { const next = new Set(selectedIds); if (e.target.checked) filtered.forEach((i) => next.add(i.id)); else filtered.forEach((i) => next.delete(i.id)); setSelectedIds(next); }} /></th><th>Invoice</th><th>Client</th><th>Issue date</th><th>Due date</th><th>Status</th><th>Amount</th><th /></tr>
               </thead>
               <tbody>
                 {filtered.map((invoice) => {
                   const isEditing = editingId === invoice.id;
                   const clientName = invoice.client?.company || invoice.client?.name || clients.items.find((client) => client.id === invoice.client_id)?.company || clients.items.find((client) => client.id === invoice.client_id)?.name || 'Unassigned';
                   return (
-                    <tr key={invoice.id} style={isEditing ? { background: '#f2fbf7' } : {}}>
-                      {isEditing ? (
-                        <>
+                     <tr key={invoice.id} style={isEditing ? { background: '#f2fbf7' } : {}}>
+                       {isEditing ? (
+                         <>
+                           <td />
                           <td>
                             <input
                               className="form-input"
@@ -303,9 +329,10 @@ function openEdit(invoice: Invoice) { setSelected(invoice); setForm({ invoice_nu
                             </div>
                           </td>
                         </>
-                      ) : (
-                        <>
-                          <td><strong>{invoice.invoice_number}</strong></td>
+                       ) : (
+                         <>
+                           <td><input type="checkbox" checked={selectedIds.has(invoice.id)} onChange={(e) => { const next = new Set(selectedIds); if (e.target.checked) next.add(invoice.id); else next.delete(invoice.id); setSelectedIds(next); }} /></td>
+                           <td><strong>{invoice.invoice_number}</strong></td>
                           <td>{clientName}</td>
                           <td>{formatDate(invoice.issue_date, true)}</td>
                           <td>{formatDate(invoice.due_date, true)}</td>
@@ -332,8 +359,8 @@ function openEdit(invoice: Invoice) { setSelected(invoice); setForm({ invoice_nu
                                 <>
                                   <button className="button button-ghost" onClick={() => sendWhatsAppReminder(invoice)} aria-label="Send WhatsApp reminder" title="WhatsApp reminder" style={{ color: '#1e7e4f' }}><Phone size={14} /></button>
                                   <button className="button button-ghost" onClick={() => sendEmailReminder(invoice)} aria-label="Send email reminder" title="Email reminder"><Mail size={14} /></button>
-                                </>
-                              )}
+                                 </>
+                               )}
                               <button className="button button-ghost" onClick={() => { setPrintTarget(invoice); }} aria-label="Download PDF / Print invoice" title="Download PDF / Print (Invoice or Devis)"><Printer size={14} /></button>
                               <button className="button button-ghost" onClick={() => { setDeleteTarget(invoice); }} aria-label="Delete invoice" title="Delete invoice"><Trash2 size={14} /></button>
                             </div>
@@ -456,10 +483,10 @@ function InvoiceModal({ form, setForm, clients, selected, saving, onClose, onSub
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                 <thead>
                   <tr style={{ borderBottom: '2px solid #1a202c', background: '#f8fafc' }}>
-                    <th style={{ textAlign: 'left', padding: '8px 10px', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em' }}>{t('Description', 'Description', 'وصف')}</th>
-                    <th style={{ textAlign: 'right', padding: '8px 10px', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', whiteSpace: 'nowrap' }}>{t('Qty', 'Qté', 'الكمية')}</th>
-                    <th style={{ textAlign: 'right', padding: '8px 10px', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', whiteSpace: 'nowrap' }}>{t('Unit price', 'Prix unitaire', 'سعر الوحدة')}</th>
-                    <th style={{ textAlign: 'right', padding: '8px 10px', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', whiteSpace: 'nowrap' }}>{t('Line total', 'Total de ligne', 'المجموع الفرعي للسطر')}</th>
+                    <th style={{ textAlign: 'left', padding: '8px 10px', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em' }}>{t('Description', 'Description', 'ÙˆØµÙ')}</th>
+                    <th style={{ textAlign: 'right', padding: '8px 10px', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', whiteSpace: 'nowrap' }}>{t('Qty', 'QtÃ©', 'Ø§Ù„ÙƒÙ…ÙŠØ©')}</th>
+                    <th style={{ textAlign: 'right', padding: '8px 10px', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', whiteSpace: 'nowrap' }}>{t('Unit price', 'Prix unitaire', 'Ø³Ø¹Ø± Ø§Ù„ÙˆØ­Ø¯Ø©')}</th>
+                    <th style={{ textAlign: 'right', padding: '8px 10px', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', whiteSpace: 'nowrap' }}>{t('Line total', 'Total de ligne', 'Ø§Ù„Ù…Ø¬Ù…ÙˆØ¹ Ø§Ù„ÙØ±Ø¹ÙŠ Ù„Ù„Ø³Ø·Ø±')}</th>
                     <th style={{ padding: '8px 6px', color: '#9aa4b2', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em' }}></th>
                   </tr>
                 </thead>
@@ -467,7 +494,7 @@ function InvoiceModal({ form, setForm, clients, selected, saving, onClose, onSub
                   {lineItems.map((item) => (
                     <tr key={item.id} style={{ borderBottom: '1px solid #e8ebf1' }}>
                       <td style={{ padding: '10px', verticalAlign: 'top' }}>
-                        <input className="form-input" value={item.description} onChange={(e) => updateLineItemField(item.id, 'description', e.target.value)} placeholder="Service or product…" />
+                        <input className="form-input" value={item.description} onChange={(e) => updateLineItemField(item.id, 'description', e.target.value)} placeholder="Service or productâ€¦" />
                       </td>
                       <td style={{ padding: '10px', verticalAlign: 'top', textAlign: 'right' }}>
                         <input className="form-input" type="number" min="0" step="1" value={String(item.quantity)} onChange={(e) => updateLineItemField(item.id, 'quantity', e.target.value)} placeholder="1" style={{ width: 70 }} />
@@ -483,16 +510,16 @@ function InvoiceModal({ form, setForm, clients, selected, saving, onClose, onSub
                   ))}
                   {lineItems.length === 0 && (
                     <tr>
-                      <td colSpan={5} style={{ padding: 20, textAlign: 'center', color: '#9aa4b2', fontSize: 11 }}>{t('No line items added yet. Add items below.', 'Aucune ligne ajoutée. Ajoutez des articles ci-dessous.', 'لم تتم إضافة أي عناصر بعد. أضف العناصر أدناه.')}</td>
+                      <td colSpan={5} style={{ padding: 20, textAlign: 'center', color: '#9aa4b2', fontSize: 11 }}>{t('No line items added yet. Add items below.', 'Aucune ligne ajoutÃ©e. Ajoutez des articles ci-dessous.', 'Ù„Ù… ØªØªÙ… Ø¥Ø¶Ø§ÙØ© Ø£ÙŠ Ø¹Ù†Ø§ØµØ± Ø¨Ø¹Ø¯. Ø£Ø¶Ù Ø§Ù„Ø¹Ù†Ø§ØµØ± Ø£Ø¯Ù†Ø§Ù‡.')}</td>
                     </tr>
                   )}
                 </tbody>
               </table>
             </div>
-            <button type="button" className="button button-secondary" onClick={addLineItem} style={{ marginTop: 8, width: '100%', fontSize: 11, padding: '6px 12px' }}><Plus size={12} style={{ marginRight: 6 }} />{t('Add line item', 'Ajouter une ligne', 'إضافة بند')}</button>
+            <button type="button" className="button button-secondary" onClick={addLineItem} style={{ marginTop: 8, width: '100%', fontSize: 11, padding: '6px 12px' }}><Plus size={12} style={{ marginRight: 6 }} />{t('Add line item', 'Ajouter une ligne', 'Ø¥Ø¶Ø§ÙØ© Ø¨Ù†Ø¯')}</button>
           </div>
 
-          <label className="form-field"><span className="form-label">{hasLineItems ? 'Amount (HT) — computed from line items' : 'Amount (HT) <em>*</em>'}</span><input className="form-input" min="0" step="0.01" type="number" value={form.amount} onChange={(e) => { field('amount', e.target.value); setLineItems([]); setForm({ ...form, line_items: [] }); }} placeholder="0.00" /></label>
+          <label className="form-field"><span className="form-label">{hasLineItems ? 'Amount (HT) â€” computed from line items' : 'Amount (HT) <em>*</em>'}</span><input className="form-input" min="0" step="0.01" type="number" value={form.amount} onChange={(e) => { field('amount', e.target.value); setLineItems([]); setForm({ ...form, line_items: [] }); }} placeholder="0.00" /></label>
           <label className="form-field"><span className="form-label">TVA rate</span><select className="form-select" value={form.tva_rate || ''} onChange={(e) => field('tva_rate', (e.target.value || null) as TVARate | null)}><option value="">None</option>{TVA_RATES.map((rate) => <option key={rate} value={rate}>{rate}</option>)}</select></label>
           <div className="form-field full" style={{ background: '#f2fbf7', border: '1px solid #e8f4ee', borderRadius: 8, padding: 12, marginTop: 8 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, fontSize: 12, color: '#556274' }}>
@@ -504,9 +531,9 @@ function InvoiceModal({ form, setForm, clients, selected, saving, onClose, onSub
           <label className="form-field"><span className="form-label">Status</span><select className="form-select" value={form.status} onChange={(e) => field('status', e.target.value as InvoiceStatus)}><option value="draft">Draft</option><option value="pending">Pending</option><option value="paid">Paid</option><option value="overdue">Overdue</option><option value="cancelled">Cancelled</option></select></label>
           <label className="form-field"><span className="form-label">Issue date <em>*</em></span><input className="form-input" required type="date" value={form.issue_date} onChange={(e) => field('issue_date', e.target.value)} /></label>
           <label className="form-field"><span className="form-label">Due date</span><input className="form-input" type="date" value={form.due_date} onChange={(e) => field('due_date', e.target.value)} /></label>
-          <label className="form-field full"><span className="form-label">Notes</span><textarea className="form-textarea" value={form.notes} onChange={(e) => field('notes', e.target.value)} placeholder="Payment terms or context…" /></label>
+          <label className="form-field full"><span className="form-label">Notes</span><textarea className="form-textarea" value={form.notes} onChange={(e) => field('notes', e.target.value)} placeholder="Payment terms or contextâ€¦" /></label>
         </div>
-        <div className="form-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cancel</button><button className="button button-primary" disabled={saving}>{saving ? 'Saving…' : selected ? 'Save changes' : 'Add invoice'}</button></div>
+        <div className="form-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cancel</button><button className="button button-primary" disabled={saving}>{saving ? 'Savingâ€¦' : selected ? 'Save changes' : 'Add invoice'}</button></div>
       </form>
     </Modal>
   );
