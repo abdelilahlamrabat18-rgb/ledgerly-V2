@@ -1,4 +1,4 @@
-import { Bell, Building2, Check, Globe, LockKeyhole, Mail, Play, Trash2, UserRound } from 'lucide-react';
+import { Bell, Building2, Check, Globe, Image, LockKeyhole, Mail, Phone, Play, Trash2, Upload, UserRound } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useToast } from '../../context/ToastContext';
 import { usePreferences } from '../../context/PreferencesContext';
@@ -8,6 +8,9 @@ import { INDUSTRY_PRESETS } from '../../config/industryPresets';
 import type { IndustryPresetId } from '../../config/industryPresets';
 import { listEntity } from '../../services/dataService';
 import { clearSampleData, hasDemoRecords, isSampleDataActive, seedSampleData } from '../../lib/sample-data';
+import { loadBusinessProfile, saveBusinessProfile } from '../../lib/businessProfile';
+import { TVA_RATES } from '../../lib/tva';
+import type { TVARate } from '../../types';
 
 export function SettingsPage() {
   const { user, isDemo, displayName, profile, profileLoading, profileError, updateProfile } = useAuth();
@@ -16,9 +19,14 @@ export function SettingsPage() {
   const { preset, presetId, setPresetId } = useWorkspacePreset();
   const [name, setName] = useState(displayName === 'Welcome' ? '' : displayName);
   const [businessName, setBusinessName] = useState(profile?.business_name || '');
+  const [logoUrl, setLogoUrl] = useState('');
+  const [address, setAddress] = useState('');
+  const [businessPhone, setBusinessPhone] = useState('');
+  const [businessEmail, setBusinessEmail] = useState('');
   const [ice, setIce] = useState(profile?.ice || '');
   const [taxId, setTaxId] = useState(profile?.if || profile?.tax_id || '');
   const [rc, setRc] = useState(profile?.rc || '');
+  const [defaultTvaRate, setDefaultTvaRate] = useState<TVARate | ''>('');
   const [country, setCountry] = useState(profile?.country || '');
   const [profileCurrency, setProfileCurrency] = useState(profile?.currency || currency || 'USD');
   const [saving, setSaving] = useState(false);
@@ -31,16 +39,43 @@ export function SettingsPage() {
 
   useEffect(() => {
     if (!profileLoading) {
+      const local = loadBusinessProfile(user?.id);
       setName(profile?.name || displayName || '');
-      setBusinessName(profile?.business_name || '');
-      setIce(profile?.ice || '');
-      setTaxId(profile?.if || profile?.tax_id || '');
-      setRc(profile?.rc || '');
+      setBusinessName(profile?.business_name || local.business_name || '');
+      setLogoUrl(local.logo_url || '');
+      setAddress(local.address || '');
+      setBusinessPhone(local.phone || '');
+      setBusinessEmail(local.email || user?.email || '');
+      setIce(profile?.ice || local.ice || '');
+      setTaxId(profile?.if || profile?.tax_id || local.if_number || '');
+      setRc(profile?.rc || local.rc || '');
+      setDefaultTvaRate(local.tva_rate || '');
       setCountry(profile?.country || '');
       const resolvedCurrency = profile?.currency || currency || 'USD';
       setProfileCurrency(resolvedCurrency);
     }
-  }, [currency, displayName, profile, profileLoading]);
+  }, [currency, displayName, profile, profileLoading, user?.email, user?.id]);
+
+  function handleLogoUpload(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      toast('Please choose an image file (PNG, JPG, SVG, or WebP).', 'error');
+      return;
+    }
+    if (file.size > 500 * 1024) {
+      toast('Logo image is too large (max 500 KB).', 'error');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setLogoUrl(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+    event.target.value = '';
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -100,8 +135,19 @@ export function SettingsPage() {
     event.preventDefault();
     setSaving(true);
     const normalizedCurrency = (profileCurrency.trim() || 'USD').toUpperCase();
-    // Always persist currency locally so formatting works immediately even without a DB column/row.
+    // Always persist currency & extended business profile fields locally (works without extra DB columns).
     setCurrency(normalizedCurrency);
+    saveBusinessProfile({
+      business_name: businessName.trim() || null,
+      logo_url: logoUrl.trim() || null,
+      address: address.trim() || null,
+      phone: businessPhone.trim() || null,
+      email: businessEmail.trim() || null,
+      ice: ice.trim() || null,
+      if_number: taxId.trim() || null,
+      rc: rc.trim() || null,
+      tva_rate: defaultTvaRate || null,
+    }, user?.id);
     const result = await updateProfile({ 
       name: name.trim() || null, 
       business_name: businessName.trim() || null,
@@ -113,7 +159,7 @@ export function SettingsPage() {
       currency: profileCurrency.trim().toUpperCase() || null,
     });
     setSaving(false);
-    if (result.error) toast(`${result.error.message} Currency preference was still saved locally.`, 'error');
+    if (result.error) toast(`${result.error.message} Local business profile & currency were still saved.`, 'error');
     else toast('Settings saved.');
   }
 
@@ -148,9 +194,36 @@ export function SettingsPage() {
               <label className="form-field full"><span className="form-label">Your name</span><input className="form-input" value={name} onChange={(event) => setName(event.target.value)} placeholder="Your name" /></label>
               <label className="form-field full"><span className="form-label">Email address</span><div style={{ position: 'relative' }}><Mail size={14} style={{ position: 'absolute', left: 11, top: 11, color: '#9ca5b1' }} /><input className="form-input" style={{ paddingLeft: 32, color: '#8c97a6' }} value={user?.email || (isDemo ? 'Demo workspace' : '')} disabled /></div></label>
               <label className="form-field full"><span className="form-label">Business name</span><input className="form-input" value={businessName} onChange={(event) => setBusinessName(event.target.value)} placeholder="Your business name" /></label>
+              <div className="form-field full">
+                <span className="form-label">Company logo</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 4 }}>
+                  <div style={{ width: 52, height: 52, borderRadius: 10, border: '1px solid #e8ebf1', background: '#fafbfc', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', flexShrink: 0 }}>
+                    {logoUrl ? (
+                      <img src={logoUrl} alt="Company logo preview" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+                    ) : (
+                      <Image size={18} color="#9aa4b2" />
+                    )}
+                  </div>
+                  <input className="form-input" style={{ flex: 1, minWidth: 180 }} value={logoUrl} onChange={(event) => setLogoUrl(event.target.value)} placeholder="https://… or upload an image (max 500 KB)" />
+                  <label className="button button-secondary" style={{ cursor: 'pointer', fontSize: 11, padding: '8px 12px' }}>
+                    <Upload size={13} /> Upload
+                    <input type="file" accept="image/*" style={{ display: 'none' }} onChange={handleLogoUpload} />
+                  </label>
+                  {logoUrl && (
+                    <button type="button" className="button button-ghost" onClick={() => setLogoUrl('')} style={{ fontSize: 11, color: '#c53030' }}>Remove</button>
+                  )}
+                </div>
+              </div>
+              <label className="form-field full"><span className="form-label">Business address</span><input className="form-input" value={address} onChange={(event) => setAddress(event.target.value)} placeholder="Street, city, postal code" /></label>
+              <label className="form-field"><span className="form-label">Business phone</span><div style={{ position: 'relative' }}><Phone size={14} style={{ position: 'absolute', left: 11, top: 11, color: '#9ca5b1' }} /><input className="form-input" style={{ paddingLeft: 32 }} value={businessPhone} onChange={(event) => setBusinessPhone(event.target.value)} placeholder="+212 6 00 00 00 00" /></div></label>
+              <label className="form-field"><span className="form-label">Business email</span><div style={{ position: 'relative' }}><Mail size={14} style={{ position: 'absolute', left: 11, top: 11, color: '#9ca5b1' }} /><input className="form-input" style={{ paddingLeft: 32 }} type="email" value={businessEmail} onChange={(event) => setBusinessEmail(event.target.value)} placeholder="billing@yourcompany.com" /></div></label>
               <label className="form-field"><span className="form-label">ICE (tax ID)</span><input className="form-input" value={ice} onChange={(event) => setIce(event.target.value)} placeholder="ICE / tax identifier" /></label>
               <label className="form-field"><span className="form-label">IF (tax ID)</span><input className="form-input" value={taxId} onChange={(event) => setTaxId(event.target.value)} placeholder="IF / tax identifier" /></label>
               <label className="form-field"><span className="form-label">RC (trade register)</span><input className="form-input" value={rc} onChange={(event) => setRc(event.target.value)} placeholder="RC / trade register" /></label>
+              <label className="form-field"><span className="form-label">Default TVA rate</span><select className="form-select" value={defaultTvaRate} onChange={(e) => setDefaultTvaRate((e.target.value || '') as TVARate | '')}>
+                <option value="">None</option>
+                {TVA_RATES.map((rate) => <option key={rate} value={rate}>{rate}</option>)}
+              </select></label>
               <label className="form-field"><span className="form-label">Country</span><select className="form-select" value={country} onChange={(e) => setCountry(e.target.value)}>
                 <option value="">Select country</option>
                 <option value="MA">Morocco (Maroc)</option>

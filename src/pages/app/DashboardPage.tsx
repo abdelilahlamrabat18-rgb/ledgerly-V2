@@ -1,4 +1,4 @@
-import { ArrowUpRight, BriefcaseBusiness, DollarSign, FileText, Package, Receipt, TrendingUp, Wallet, ChevronUp, ChevronDown, Play, Percent } from 'lucide-react';
+import { ArrowUpRight, BriefcaseBusiness, DollarSign, FileText, Mail, Package, Phone, Receipt, TrendingUp, Wallet, ChevronUp, ChevronDown, Play, Percent } from 'lucide-react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { format } from 'date-fns';
 import { Link } from 'react-router-dom';
@@ -17,12 +17,15 @@ import { formatDate, formatCompactCurrency, parseISO, subDays, startOfDay, endOf
 import { buildCashFlow, hasCashFlowData, parseRecordDate } from '../../lib/analytics';
 import { profitResult } from '../../lib/metrics';
 import { seedSampleData, clearSampleData, hasDemoRecords, isSampleDataActive } from '../../lib/sample-data';
+import { buildWhatsAppReminderUrl, buildEmailReminderUrl } from '../../lib/whatsapp';
+import { mergeBusinessProfile } from '../../lib/businessProfile';
 import { useToast } from '../../context/ToastContext';
 
 export function DashboardPage() {
-  const { user, displayName, isDemo } = useAuth();
+  const { user, profile, displayName, isDemo } = useAuth();
   const { currency = 'USD', formatCurrency, language } = usePreferences();
   const { toast } = useToast();
+  const sellerProfile = useMemo(() => mergeBusinessProfile(profile, user?.id, user?.email), [profile, user?.email, user?.id]);
   const clients = useEntity<Client>('clients');
   const invoices = useEntity<Invoice>('invoices');
   const expenses = useEntity<Expense>('expenses');
@@ -114,7 +117,18 @@ export function DashboardPage() {
   }, [invoices.items, expenses.items]);
 
   const paidInvoices = invoices.items.filter((invoice) => invoice.status === 'paid');
-  const openInvoices = invoices.items.filter((invoice) => ['pending', 'overdue'].includes(invoice.status));
+  const openInvoices = invoices.items.filter((invoice) => ['pending', 'overdue', 'sent'].includes(invoice.status));
+  const followUpInvoices = useMemo(() => {
+    return [...openInvoices]
+      .sort((a, b) => {
+        if (a.status === 'overdue' && b.status !== 'overdue') return -1;
+        if (b.status === 'overdue' && a.status !== 'overdue') return 1;
+        const aTime = a.due_date ? new Date(a.due_date).getTime() : Number.MAX_SAFE_INTEGER;
+        const bTime = b.due_date ? new Date(b.due_date).getTime() : Number.MAX_SAFE_INTEGER;
+        return aTime - bTime;
+      })
+      .slice(0, 5);
+  }, [openInvoices]);
   const outstanding = openInvoices.reduce((sum, invoice) => sum + Number(invoice.amount || 0), 0);
   const netCashflow = revenue - expenseTotal;
   const profit = profitResult(revenue, expenseTotal);
@@ -166,6 +180,79 @@ export function DashboardPage() {
       <MetricCard label="Runway" value={runwayMonths === '∞' ? '∞' : `${runwayMonths} months`} detail={monthlyExpenseAvg > 0 ? `At ${formatCurrency(monthlyExpenseAvg)}/month avg expense rate` : 'No expense data'} icon={Wallet} tone="purple" />
     </div>
     <TVASummaryCard invoices={invoices.items} expenses={expenses.items} />
+    {followUpInvoices.length > 0 && (
+      <section className="card" style={{ marginTop: 12 }}>
+        <div className="card-header">
+          <div>
+            <h2 className="card-title">{t('Needs Follow-Up', 'Relances à effectuer', 'تحتاج إلى متابعة')}</h2>
+            <p className="page-subtitle" style={{ marginTop: 4, fontSize: 10 }}>
+              {t('Overdue and unpaid invoices ready for a one-click WhatsApp or email reminder.', 'Factures en retard et impayées prêtes pour une relance WhatsApp ou email.', 'الفواتير المتأخرة وغير المدفوعة الجاهزة للتذكير عبر واتساب أو البريد الإلكتروني.')}
+            </p>
+          </div>
+          <Link className="card-link" to="/app/invoices">{t('View all invoices', 'Voir les factures', 'عرض الفواتير')}</Link>
+        </div>
+        <div className="recent-list">
+          {followUpInvoices.map((invoice) => {
+            const fullClient = clients.items.find((c) => c.id === invoice.client_id) ?? null;
+            const clientName = fullClient?.company || fullClient?.name || invoice.client?.company || invoice.client?.name || 'Unassigned client';
+            const balanceDue = invoice.balance_due ?? invoice.amount;
+            const waUrl = buildWhatsAppReminderUrl({
+              phone: fullClient?.phone,
+              language,
+              clientName,
+              invoiceNumber: invoice.invoice_number,
+              balanceDue,
+              dueDate: invoice.due_date,
+              currency,
+              sellerName: sellerProfile.business_name,
+            });
+            const mailUrl = buildEmailReminderUrl({
+              email: fullClient?.email,
+              language,
+              clientName,
+              invoiceNumber: invoice.invoice_number,
+              balanceDue,
+              dueDate: invoice.due_date,
+              currency,
+              sellerName: sellerProfile.business_name,
+            });
+            return (
+              <div className="recent-row" key={`followup-${invoice.id}`} style={{ gap: 12, flexWrap: 'wrap' }}>
+                <div className="recent-icon" style={{ background: invoice.status === 'overdue' ? '#fff5f5' : '#fff8eb', color: invoice.status === 'overdue' ? '#c53030' : '#b7791f' }}>
+                  <FileText size={14} />
+                </div>
+                <div className="recent-copy" style={{ minWidth: 160, flex: 1 }}>
+                  <strong>{invoice.invoice_number} · {clientName}</strong>
+                  <span>{invoice.due_date ? `${t('Due', 'Échéance', 'الاستحقاق')} ${formatDate(invoice.due_date, true)}` : t('No due date', 'Sans échéance', 'بلا تاريخ استحقاق')}</span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <StatusPill status={invoice.status} />
+                  <strong style={{ fontSize: 13, minWidth: 90, textAlign: 'right' }}>{formatCurrency(balanceDue)}</strong>
+                  <a
+                    href={waUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="button button-secondary"
+                    style={{ fontSize: 11, padding: '6px 10px', color: '#1e7e4f', borderColor: '#b7e4c7' }}
+                    aria-label={`WhatsApp reminder for ${invoice.invoice_number}`}
+                  >
+                    <Phone size={12} /> WhatsApp
+                  </a>
+                  <a
+                    href={mailUrl}
+                    className="button button-secondary"
+                    style={{ fontSize: 11, padding: '6px 10px' }}
+                    aria-label={`Email reminder for ${invoice.invoice_number}`}
+                  >
+                    <Mail size={12} /> Email
+                  </a>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    )}
     <div className="dashboard-grid">
       <section className="card"><div className="card-header"><div><h2 className="card-title">Cash flow</h2><p className="page-subtitle" style={{ marginTop: 4, fontSize: 10 }}>Paid invoices and recorded expenses · last 6 months</p></div><Link className="card-link" to="/app/analytics">View analytics</Link></div>
         {hasChartData ? <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><AreaChart data={chartData} margin={{ top: 5, right: 17, left: -15, bottom: 0 }}><defs><linearGradient id="incomeFill" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#8d7cf1" stopOpacity={.2} /><stop offset="95%" stopColor="#8d7cf1" stopOpacity={0} /></linearGradient><linearGradient id="expenseFill" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#f59b64" stopOpacity={.16} /><stop offset="95%" stopColor="#f59b64" stopOpacity={0} /></linearGradient></defs><CartesianGrid vertical={false} /><XAxis dataKey="month" tickLine={false} axisLine={false} /><YAxis tickLine={false} axisLine={false} tickFormatter={(value) => formatCompactCurrency(Number(value), currency)} /><Tooltip formatter={(value) => formatCurrency(Number(value))} contentStyle={{ border: '1px solid #e8ebf1', borderRadius: 8, fontSize: 11 }} /><Area type="monotone" dataKey="income" name="Paid revenue" stroke="#725cea" fill="url(#incomeFill)" strokeWidth={2} /><Area type="monotone" dataKey="expenses" name="Expenses" stroke="#f59b64" fill="url(#expenseFill)" strokeWidth={2} /></AreaChart></ResponsiveContainer></div> : <ChartEmptyState onSeed={handleSeedSample} seeding={seeding} />}
