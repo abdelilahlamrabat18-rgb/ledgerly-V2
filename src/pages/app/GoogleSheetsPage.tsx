@@ -5,8 +5,23 @@ import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
 import { usePreferences } from '../../context/PreferencesContext';
 import { useNotifications } from '../../context/NotificationContext';
-import { createEntitiesBatch, deleteEntity, entityFields, listEntity } from '../../services/dataService';
-import { listGoogleTabs, previewGoogleTab, syncGoogleTabs, startGoogleConnection, disconnectGoogle, loadGoogleConnection, type GoogleConnection, type GoogleTabInfo, type GoogleTabMapping, type GoogleSyncResult } from '../../services/googleSheets';
+import { createEntitiesBatch, deleteEntity, entityFields, listEntity, updateEntity } from '../../services/dataService';
+import {
+  listGoogleTabs,
+  previewGoogleTab,
+  syncGoogleTabs,
+  startGoogleConnection,
+  disconnectGoogle,
+  loadGoogleConnection,
+  parseSpreadsheetId,
+  loadLiveSyncConfig,
+  saveLiveSyncConfig,
+  fetchGoogleSheetRows,
+  type GoogleConnection,
+  type GoogleTabInfo,
+  type GoogleTabMapping,
+  type GoogleSyncResult,
+} from '../../services/googleSheets';
 import { toCSV, downloadCSV } from '../../lib/export';
 import type { EntityName, ImportFileFormat } from '../../types';
 
@@ -738,6 +753,15 @@ export function GoogleSheetsPage() {
   const [googleSyncing, setGoogleSyncing] = useState(false);
   const [googleSyncResult, setGoogleSyncResult] = useState<GoogleSyncResult | null>(null);
 
+  // Live Google Sheets Sync v1 state
+  const [liveSyncUrl, setLiveSyncUrl] = useState(() => loadLiveSyncConfig()?.spreadsheetUrlOrId || '');
+  const [liveSyncTab, setLiveSyncTab] = useState(() => loadLiveSyncConfig()?.tabName || 'Clients');
+  const [liveSyncEntity, setLiveSyncEntity] = useState<EntityName>(() => loadLiveSyncConfig()?.targetEntity || 'clients');
+  const [liveSyncLastSyncedAt, setLiveSyncLastSyncedAt] = useState<string | null>(() => loadLiveSyncConfig()?.lastSyncedAt || null);
+  const [liveSyncing, setLiveSyncing] = useState(false);
+  const [liveSyncError, setLiveSyncError] = useState<string | null>(null);
+  const [liveSyncResult, setLiveSyncResult] = useState<{ added: number; updated: number; skipped: number; totalRows: number; syncedAt: string } | null>(null);
+
   const [importSources, setImportSources] = useState<ImportSource[]>(() => loadImportSources());
 
   // Load persisted workbook session on mount
@@ -1198,6 +1222,146 @@ export function GoogleSheetsPage() {
       toast(err instanceof Error ? err.message : 'Sync failed.', 'error');
     } finally {
       setGoogleSyncing(false);
+    }
+  }
+
+  function handleSaveLiveSyncConfig() {
+    setLiveSyncError(null);
+    const spreadsheetId = parseSpreadsheetId(liveSyncUrl);
+    if (!spreadsheetId) {
+      setLiveSyncError('Enter a valid Google Sheets URL or Spreadsheet ID.');
+      return;
+    }
+    const tabName = liveSyncTab.trim();
+    if (!tabName) {
+      setLiveSyncError('Enter the exact tab name to sync (e.g. Clients 2026).');
+      return;
+    }
+    saveLiveSyncConfig(
+      {
+        spreadsheetUrlOrId: liveSyncUrl.trim(),
+        spreadsheetId,
+        tabName,
+        targetEntity: liveSyncEntity,
+        lastSyncedAt: liveSyncLastSyncedAt,
+      },
+      user?.id,
+    );
+    toast('Live Google Sheet configuration saved.', 'success');
+  }
+
+  async function handleLiveSyncNow() {
+    setLiveSyncError(null);
+    setLiveSyncResult(null);
+    const spreadsheetId = parseSpreadsheetId(liveSyncUrl);
+    if (!spreadsheetId) {
+      setLiveSyncError('Enter a valid Google Sheets URL or Spreadsheet ID.');
+      return;
+    }
+    const tabName = liveSyncTab.trim();
+    if (!tabName) {
+      setLiveSyncError('Enter the exact tab name to sync.');
+      return;
+    }
+
+    setLiveSyncing(true);
+    try {
+      const { headers, rows } = await fetchGoogleSheetRows(spreadsheetId, tabName);
+      const targetEntity = liveSyncEntity || detectEntityFromSheetName(tabName) || detectBestEntity(headers);
+
+      // Reuse saved mapping signature first, then auto-map & entity fallback.
+      const savedBySig = loadSavedMappingBySignature(headers, targetEntity);
+      const autoMapped = autoMapHeaders(headers, targetEntity);
+      const savedByEntity = loadSavedMapping(targetEntity);
+      const resolvedMapping: Record<string, string> = {};
+      for (const field of entityFields[targetEntity]) {
+        if (savedBySig[field] && headers.includes(savedBySig[field])) {
+          resolvedMapping[field] = savedBySig[field];
+        } else if (autoMapped[field]) {
+          resolvedMapping[field] = autoMapped[field];
+        } else if (savedByEntity[field] && headers.includes(savedByEntity[field])) {
+          resolvedMapping[field] = savedByEntity[field];
+        }
+      }
+      if (countMappedColumns({ headers, mapping: resolvedMapping }) === 0) {
+        throw new Error(`No columns in tab "${tabName}" matched ${targetEntity} fields. Upload once to save a column mapping signature first.`);
+      }
+      saveMappingBySignature(headers, targetEntity, resolvedMapping);
+
+      const mappedRecords = rows
+        .map((row, rowIndex) => mapRecord(targetEntity, headers, row, resolvedMapping, user?.id, getVendorCategory, rowIndex, defaultCurrency))
+        .filter((r): r is NonNullable<typeof r> => r !== null);
+
+      const existing = await listEntity<Record<string, unknown> & { id?: string }>(targetEntity);
+      const existingByKey = new Map<string, Record<string, unknown> & { id?: string }>();
+      for (const item of existing) {
+        const key = recordDuplicateKey(targetEntity, item);
+        if (key && !existingByKey.has(key)) existingByKey.set(key, item);
+      }
+
+      const toInsert: Record<string, unknown>[] = [];
+      const toUpdate: Array<{ id: string; patch: Record<string, unknown> }> = [];
+      let skipped = Math.max(rows.length - mappedRecords.length, 0);
+
+      for (const record of mappedRecords) {
+        const rec = record as Record<string, unknown>;
+        const key = recordDuplicateKey(targetEntity, rec);
+        const match = key ? existingByKey.get(key) : undefined;
+        if (!match || !match.id) {
+          toInsert.push(rec);
+          continue;
+        }
+        // Check if any mapped writable field changed before issuing an update.
+        const patch: Record<string, unknown> = {};
+        for (const field of Object.keys(resolvedMapping)) {
+          if (Object.prototype.hasOwnProperty.call(rec, field)) {
+            const nextVal = rec[field] ?? null;
+            const prevVal = match[field] ?? null;
+            if (String(nextVal ?? '') !== String(prevVal ?? '')) {
+              patch[field] = nextVal;
+            }
+          }
+        }
+        if (Object.keys(patch).length > 0) {
+          toUpdate.push({ id: String(match.id), patch });
+        } else {
+          skipped += 1;
+        }
+      }
+
+      let added = 0;
+      if (toInsert.length > 0) {
+        const inserted = await createEntitiesBatch(targetEntity, toInsert, user?.id);
+        added = Array.isArray(inserted) ? inserted.length : 0;
+      }
+
+      let updated = 0;
+      for (const item of toUpdate) {
+        await updateEntity(targetEntity, item.id, item.patch);
+        updated += 1;
+      }
+
+      const syncedAt = new Date().toISOString();
+      setLiveSyncLastSyncedAt(syncedAt);
+      saveLiveSyncConfig(
+        {
+          spreadsheetUrlOrId: liveSyncUrl.trim(),
+          spreadsheetId,
+          tabName,
+          targetEntity,
+          lastSyncedAt: syncedAt,
+        },
+        user?.id,
+      );
+      setLiveSyncResult({ added, updated, skipped, totalRows: rows.length, syncedAt });
+      window.dispatchEvent(new Event('ledgerly:data-updated'));
+      toast(`Sync complete: ${added} added, ${updated} updated, ${skipped} skipped.`, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Live Google Sheets sync failed.';
+      setLiveSyncError(msg);
+      toast(msg, 'error');
+    } finally {
+      setLiveSyncing(false);
     }
   }
 
@@ -1954,9 +2118,66 @@ for (const sheetName of readyNames) {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>
               <div>
                 <h3 style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 600, color: '#2d3748' }}>Google Sheets</h3>
-                <p style={{ margin: '0 0 14px', fontSize: 12, color: '#718096' }}>Connect a Google Sheet and import multiple tabs into Clients, Invoices, Expenses, or Orders in one sync.</p>
+                <p style={{ margin: '0 0 14px', fontSize: 12, color: '#718096' }}>Connect a Google Sheet or save a sheet URL + tab name to sync live updates in one click.</p>
               </div>
+              {liveSyncLastSyncedAt && (
+                <span style={{ fontSize: 11, color: '#718096' }}>
+                  Last synced: <strong>{new Date(liveSyncLastSyncedAt).toLocaleString()}</strong>
+                </span>
+              )}
             </div>
+
+            {/* Live Google Sheets Sync v1 */}
+            <div style={{ padding: 14, background: '#f8fafc', border: '1px solid #e8ebf1', borderRadius: 10, marginBottom: 16 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#2d3748', marginBottom: 10 }}>Live Google Sheets Sync</div>
+              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 10, marginBottom: 10 }}>
+                <input
+                  className="form-input"
+                  value={liveSyncUrl}
+                  onChange={(e) => setLiveSyncUrl(e.target.value)}
+                  placeholder="https://docs.google.com/spreadsheets/d/... or Spreadsheet ID"
+                  aria-label="Google Sheets URL or ID"
+                />
+                <input
+                  className="form-input"
+                  value={liveSyncTab}
+                  onChange={(e) => setLiveSyncTab(e.target.value)}
+                  placeholder="Tab name (e.g. Clients 2026)"
+                  aria-label="Google Sheets tab name"
+                />
+                <select
+                  className="form-select"
+                  value={liveSyncEntity}
+                  onChange={(e) => setLiveSyncEntity(e.target.value as EntityName)}
+                  aria-label="Target entity"
+                >
+                  {ENTITY_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <button type="button" className="button button-secondary" onClick={handleSaveLiveSyncConfig} disabled={liveSyncing}>
+                  Save Sheet
+                </button>
+                <button type="button" className="button button-primary" onClick={() => void handleLiveSyncNow()} disabled={liveSyncing} style={{ fontWeight: 600 }}>
+                  {liveSyncing ? 'Syncing…' : 'Sync Now'}
+                </button>
+                {liveSyncResult && (
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 11, fontWeight: 600 }}>
+                    <span style={{ padding: '3px 8px', borderRadius: 999, background: '#eef7f1', color: '#1e4d36' }}>{liveSyncResult.added} added</span>
+                    <span style={{ padding: '3px 8px', borderRadius: 999, background: '#eff6ff', color: '#1d4ed8' }}>{liveSyncResult.updated} updated</span>
+                    <span style={{ padding: '3px 8px', borderRadius: 999, background: '#f1f5f9', color: '#475569' }}>{liveSyncResult.skipped} skipped</span>
+                  </div>
+                )}
+              </div>
+              {liveSyncError && (
+                <div style={{ marginTop: 10, padding: 8, background: '#fff5f5', border: '1px solid #f5c2c7', borderRadius: 6, fontSize: 11, color: '#c53030' }}>
+                  {liveSyncError}
+                </div>
+              )}
+            </div>
+
             {!googleConnection && (
               <div style={{ padding: '28px 16px', textAlign: 'center', background: '#fafbfc', borderRadius: 10, border: '1px dashed #e8ebf1' }}>
                 <div style={{ fontSize: 28, marginBottom: 8 }}>📊</div>

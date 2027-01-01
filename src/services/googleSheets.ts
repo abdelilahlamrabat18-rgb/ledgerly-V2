@@ -1,4 +1,5 @@
-﻿import { supabase, isSupabaseConfigured, getSupabaseConfigurationIssue } from '../lib/supabase';
+﻿import * as XLSX from 'xlsx';
+import { supabase, isSupabaseConfigured, getSupabaseConfigurationIssue } from '../lib/supabase';
 import { userFacingError } from '../lib/errors';
 import { saveConnection, getConnection } from '../services/dataService';
 import type { EntityName, GoogleConnection, GoogleTabMapping } from '../types';
@@ -159,4 +160,123 @@ export async function saveGoogleConnection(payload: Partial<GoogleConnection>): 
 
 export async function loadGoogleConnection(): Promise<GoogleConnection | null> {
   return getConnection();
+}
+
+export interface LiveSyncConfig {
+  spreadsheetUrlOrId: string;
+  spreadsheetId: string;
+  tabName: string;
+  targetEntity: EntityName;
+  lastSyncedAt: string | null;
+}
+
+const LIVE_SYNC_STORAGE_PREFIX = 'ledgerly:live-sheet-sync:';
+
+export function parseSpreadsheetId(input: string): string | null {
+  const trimmed = String(input || '').trim();
+  if (!trimmed) return null;
+  const urlMatch = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/i);
+  if (urlMatch?.[1]) return urlMatch[1];
+  if (/^[a-zA-Z0-9_-]{20,}$/.test(trimmed)) return trimmed;
+  return null;
+}
+
+export function loadLiveSyncConfig(userId?: string | null): LiveSyncConfig | null {
+  try {
+    const key = `${LIVE_SYNC_STORAGE_PREFIX}${userId || 'default'}`;
+    const raw = window.localStorage.getItem(key) || window.localStorage.getItem(`${LIVE_SYNC_STORAGE_PREFIX}default`);
+    if (!raw) return null;
+    return JSON.parse(raw) as LiveSyncConfig;
+  } catch {
+    return null;
+  }
+}
+
+export function saveLiveSyncConfig(config: LiveSyncConfig, userId?: string | null): void {
+  try {
+    const key = `${LIVE_SYNC_STORAGE_PREFIX}${userId || 'default'}`;
+    window.localStorage.setItem(key, JSON.stringify(config));
+    if (userId) {
+      window.localStorage.setItem(`${LIVE_SYNC_STORAGE_PREFIX}default`, JSON.stringify(config));
+    }
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
+
+function parseCsvText(csvText: string): { headers: string[]; rows: string[][] } {
+  const wb = XLSX.read(csvText, { type: 'string', raw: false });
+  const firstSheet = wb.SheetNames[0];
+  if (!firstSheet) return { headers: [], rows: [] };
+  const arrays = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[firstSheet], { header: 1, raw: false, defval: '' }) as unknown[][];
+  if (!arrays.length) return { headers: [], rows: [] };
+  const headers = arrays[0].map((c) => String(c ?? '').trim());
+  const rows = arrays
+    .slice(1)
+    .map((r) => headers.map((_, i) => String((r as unknown[])[i] ?? '').trim()))
+    .filter((r) => r.some((c) => c !== ''));
+  return { headers, rows };
+}
+
+/**
+ * Fetch live rows from a Google Sheet tab. Tries the authenticated Edge Function
+ * first when Supabase is configured, then falls back to Google's CSV export
+ * endpoint for link-shared sheets, surfacing clear auth/permission errors.
+ */
+export async function fetchGoogleSheetRows(
+  spreadsheetId: string,
+  tabName: string,
+): Promise<{ headers: string[]; rows: string[][] }> {
+  let edgeErrorMessage: string | null = null;
+  if (isSupabaseConfigured && !getSupabaseConfigurationIssue()) {
+    try {
+      const preview = await previewGoogleTab(spreadsheetId, tabName);
+      if (preview.headers?.length) {
+        return { headers: preview.headers, rows: preview.rows || [] };
+      }
+    } catch (err) {
+      edgeErrorMessage = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  const csvUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tabName)}`;
+  let response: Response;
+  try {
+    response = await fetch(csvUrl, { method: 'GET' });
+  } catch {
+    throw new Error(
+      edgeErrorMessage ||
+      'Could not reach Google Sheets. Check your internet connection, or connect Google OAuth if the sheet is private.',
+    );
+  }
+
+  if (response.status === 401 || response.status === 403) {
+    throw new Error(
+      'Permission denied by Google Sheets (HTTP 403). Share the sheet with "Anyone with the link" (Viewer) or connect your Google account.',
+    );
+  }
+  if (response.status === 404) {
+    throw new Error(
+      `Spreadsheet or tab "${tabName}" not found (HTTP 404). Check the Google Sheets URL/ID and exact tab name.`,
+    );
+  }
+  if (!response.ok) {
+    throw new Error(
+      edgeErrorMessage ||
+      `Google Sheets returned HTTP ${response.status}. Ensure the sheet is shared or re-authorize your Google connection.`,
+    );
+  }
+
+  const text = await response.text();
+  if (/^\s*<!doctype html|^\s*<html/i.test(text)) {
+    throw new Error(
+      'Google Sheets requires sign-in or permission to read this tab. Set sharing to "Anyone with the link" (Viewer) or reconnect your Google account.',
+    );
+  }
+
+  const parsed = parseCsvText(text);
+  if (!parsed.headers.some(Boolean)) {
+    throw new Error(`Tab "${tabName}" is empty or has no header row.`);
+  }
+  return parsed;
 }
