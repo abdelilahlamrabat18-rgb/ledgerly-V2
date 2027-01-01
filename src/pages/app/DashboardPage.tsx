@@ -16,6 +16,7 @@ import type { Client, Expense, Invoice, Order } from '../../types';
 import { formatDate, formatCompactCurrency, parseISO, subDays, startOfDay, endOfDay, startOfMonth, endOfMonth, today } from '../../lib/utils';
 import { buildCashFlow, hasCashFlowData, parseRecordDate } from '../../lib/analytics';
 import { profitResult } from '../../lib/metrics';
+import { buildClientsMap, getExpenseAmount, getInvoiceAmount, getInvoiceBalanceDue, getInvoicePaid, getOrderTotal, resolveClientName } from '../../lib/finance';
 import { seedSampleData, clearSampleData, hasDemoRecords, isSampleDataActive } from '../../lib/sample-data';
 import { buildWhatsAppReminderUrl, buildEmailReminderUrl } from '../../lib/whatsapp';
 import { mergeBusinessProfile } from '../../lib/businessProfile';
@@ -80,6 +81,8 @@ export function DashboardPage() {
     }
   };
 
+  const clientsById = useMemo(() => buildClientsMap(clients.items), [clients.items]);
+
   // Period-over-period comparison (last 30 days vs prior 30 days)
   const { revenue, expenseTotal, revenueDelta, expenseDelta } = useMemo(() => {
     const now = new Date();
@@ -105,10 +108,10 @@ export function DashboardPage() {
       return d && d >= previousStart && d <= previousEnd;
     });
 
-    const currentRevenue = currentPaidInvoices.reduce((sum, inv) => sum + Number(inv.amount || 0), 0);
-    const currentExpense = currentExpenses.reduce((sum, exp) => sum + Number(exp.amount || 0), 0);
-    const prevRevenue = previousPaidInvoices.reduce((sum, inv) => sum + Number(inv.amount || 0), 0);
-    const prevExpense = previousExpenses.reduce((sum, exp) => sum + Number(exp.amount || 0), 0);
+    const currentRevenue = currentPaidInvoices.reduce((sum, inv) => sum + getInvoiceAmount(inv), 0);
+    const currentExpense = currentExpenses.reduce((sum, exp) => sum + getExpenseAmount(exp), 0);
+    const prevRevenue = previousPaidInvoices.reduce((sum, inv) => sum + getInvoiceAmount(inv), 0);
+    const prevExpense = previousExpenses.reduce((sum, exp) => sum + getExpenseAmount(exp), 0);
 
     const revenueDelta = prevRevenue > 0 ? ((currentRevenue - prevRevenue) / prevRevenue) * 100 : 0;
     const expenseDelta = prevExpense > 0 ? ((currentExpense - prevExpense) / prevExpense) * 100 : 0;
@@ -129,13 +132,20 @@ export function DashboardPage() {
       })
       .slice(0, 5);
   }, [openInvoices]);
-  const outstanding = openInvoices.reduce((sum, invoice) => sum + Number(invoice.amount || 0), 0);
-  const netCashflow = revenue - expenseTotal;
-  const profit = profitResult(revenue, expenseTotal);
+  const outstanding = openInvoices.reduce((sum, invoice) => sum + getInvoiceBalanceDue(invoice), 0);
+  const allTimePaid = paidInvoices.reduce((sum, inv) => sum + getInvoicePaid(inv), 0);
+  const allTimeExpenses = expenses.items.reduce((sum, exp) => sum + getExpenseAmount(exp), 0);
+  const displayRevenue = revenue > 0 ? revenue : allTimePaid;
+  const displayExpense = expenseTotal > 0 ? expenseTotal : allTimeExpenses;
+  const revenueIsAllTime = revenue === 0 && allTimePaid > 0;
+  const expenseIsAllTime = expenseTotal === 0 && allTimeExpenses > 0;
+  const profit = profitResult(displayRevenue, displayExpense);
 
-  // Collection rate: paid revenue vs total billed revenue
-  const totalBilled = invoices.items.reduce((sum, inv) => sum + Number(inv.amount || 0), 0);
-  const collectionRate = totalBilled > 0 ? (revenue / totalBilled) * 100 : 0;
+  // Collection rate: all-time collected (paid + partial) vs all-time billable (excluding cancelled)
+  const billableInvoices = invoices.items.filter((inv) => inv.status !== 'cancelled');
+  const totalBilled = billableInvoices.reduce((sum, inv) => sum + getInvoiceAmount(inv), 0);
+  const totalCollected = billableInvoices.reduce((sum, inv) => sum + getInvoicePaid(inv), 0);
+  const collectionRate = totalBilled > 0 ? Math.min(100, (totalCollected / totalBilled) * 100) : 0;
 
   // MoM revenue delta: this month paid vs last month paid
   const nowM = new Date();
@@ -146,28 +156,28 @@ export function DashboardPage() {
     if (inv.status !== 'paid') return false;
     const d = parseRecordDate(inv.issue_date);
     return d && d >= thisMonthStart && d <= endOfDay(nowM);
-  }).reduce((sum, inv) => sum + Number(inv.amount || 0), 0);
+  }).reduce((sum, inv) => sum + getInvoiceAmount(inv), 0);
   const lastMonthPaid = invoices.items.filter((inv) => {
     if (inv.status !== 'paid') return false;
     const d = parseRecordDate(inv.issue_date);
     return d && d >= lastMonthStart && d <= lastMonthEnd;
-  }).reduce((sum, inv) => sum + Number(inv.amount || 0), 0);
+  }).reduce((sum, inv) => sum + getInvoiceAmount(inv), 0);
   const momRevenueDelta = lastMonthPaid > 0 ? ((thisMonthPaid - lastMonthPaid) / lastMonthPaid) * 100 : 0;
 
   // Top 5 clients by paid revenue
   const clientRevenue = new Map<string, { name: string; revenue: number }>();
-  invoices.items.filter((inv) => inv.status === 'paid').forEach((inv) => {
-    const client = clients.items.find((c) => c.id === inv.client_id);
-    const name = client?.company || client?.name || 'Unassigned client';
-    const prev = clientRevenue.get(inv.client_id || 'unassigned') || { name, revenue: 0 };
-    clientRevenue.set(inv.client_id || 'unassigned', { name, revenue: prev.revenue + Number(inv.amount || 0) });
+  paidInvoices.forEach((inv) => {
+    const name = resolveClientName(inv as Invoice & { client_name?: string | null }, clientsById, 'Unassigned client');
+    const key = inv.client_id || name.toLowerCase();
+    const prev = clientRevenue.get(key) || { name, revenue: 0 };
+    clientRevenue.set(key, { name, revenue: prev.revenue + getInvoiceAmount(inv) });
   });
   const top5Clients = Array.from(clientRevenue.values())
     .sort((a, b) => b.revenue - a.revenue)
     .slice(0, 5);
 
-  const monthlyExpenseAvg = expenseTotal / 12 || 0;
-  const runwayMonths = monthlyExpenseAvg > 0 ? Math.max(0, (revenue / monthlyExpenseAvg)).toFixed(1) : '∞';
+  const monthlyExpenseAvg = displayExpense / 12 || 0;
+  const runwayMonths = monthlyExpenseAvg > 0 ? Math.max(0, (displayRevenue / monthlyExpenseAvg)).toFixed(1) : '∞';
   const recentInvoices = invoices.items.slice(0, 4);
   const chartData = buildCashFlow(invoices.items, expenses.items);
   const hasChartData = hasCashFlowData(chartData);
@@ -204,17 +214,17 @@ export function DashboardPage() {
     />
     <div className="stats-grid">
       <MetricCard label="Total clients" value={String(clients.items.length)} detail={`${clients.items.length} ${clients.items.length === 1 ? 'client' : 'clients'} in your workspace`} icon={BriefcaseBusiness} tone="purple" />
-      <MetricCard label="Paid revenue (30d)" value={formatCurrency(revenue)} detail={`${paidInvoices.length} paid ${paidInvoices.length === 1 ? 'invoice' : 'invoices'} recorded`} icon={DollarSign} tone="green" trailing={<DeltaIndicator delta={revenueDelta} />} />
+      <MetricCard label={revenueIsAllTime ? 'Paid revenue (all time)' : 'Paid revenue (30d)'} value={formatCurrency(displayRevenue)} detail={`${paidInvoices.length} paid ${paidInvoices.length === 1 ? 'invoice' : 'invoices'} recorded`} icon={DollarSign} tone="green" trailing={<DeltaIndicator delta={revenueDelta} />} />
       <MetricCard label="Outstanding" value={formatCurrency(outstanding)} detail={`${openInvoices.length} ${openInvoices.length === 1 ? 'invoice' : 'invoices'} to follow up`} icon={FileText} tone="orange" />
-      <MetricCard label="Total expenses (30d)" value={formatCurrency(expenseTotal)} detail={`${expenses.items.length} tracked ${expenses.items.length === 1 ? 'expense' : 'expenses'}`} icon={Receipt} tone="blue" trailing={<DeltaIndicator delta={expenseDelta} />} />
+      <MetricCard label={expenseIsAllTime ? 'Total expenses (all time)' : 'Total expenses (30d)'} value={formatCurrency(displayExpense)} detail={`${expenses.items.length} tracked ${expenses.items.length === 1 ? 'expense' : 'expenses'}`} icon={Receipt} tone="blue" trailing={<DeltaIndicator delta={expenseDelta} />} />
     </div>
     <div className="stats-grid" style={{ marginTop: 12 }}>
       <MetricCard label={t('Net profit', 'Bénéfice net', 'صافي الربح')} value={formatCurrency(profit.netProfit)} detail={profit.netProfit >= 0 ? t('Profit after expenses', 'Bénéfice après dépenses', 'ربح بعد المصروفات') : t('Loss after expenses', 'Perte après dépenses', 'خسارة بعد المصروفات')} icon={TrendingUp} tone={profit.netProfit >= 0 ? 'green' : 'orange'} />
-      <MetricCard label={t('Profit margin %', 'Marge bénéficiaire %', 'هامش الربح %')} value={profit.netProfitMargin.toFixed(1)} detail={`${profit.netProfitMargin.toFixed(1)} ${t('% of revenue kept as profit', '% du revenu conservé comme bénéfice', '% من الإيرادات المحتفظ بها كربح')}`} icon={Percent} tone="blue" />
+      <MetricCard label={t('Profit margin %', 'Marge bénéficiaire %', 'هامش الربح %')} value={`${profit.netProfitMargin.toFixed(1)}%`} detail={`${profit.netProfitMargin.toFixed(1)}% ${t('of revenue kept as profit', 'du revenu conservé comme bénéfice', 'من الإيرادات المحتفظ بها كربح')}`} icon={Percent} tone="blue" />
       <MetricCard label="Runway" value={runwayMonths === '∞' ? '∞' : `${runwayMonths} months`} detail={monthlyExpenseAvg > 0 ? `At ${formatCurrency(monthlyExpenseAvg)}/month avg expense rate` : 'No expense data'} icon={Wallet} tone="purple" />
     </div>
     <div className="stats-grid" style={{ marginTop: 12 }}>
-      <MetricCard label={t('Collection rate %', 'Taux de recouvrement %', 'نسبة التحصيل %')} value={collectionRate.toFixed(1)} detail={`${revenue} collected of ${totalBilled} billed`} icon={Percent} tone={collectionRate >= 80 ? 'green' : collectionRate >= 50 ? 'blue' : 'orange'} />
+      <MetricCard label={t('Collection rate', 'Taux de recouvrement', 'نسبة التحصيل')} value={`${collectionRate.toFixed(1)}%`} detail={`${formatCurrency(totalCollected)} ${t('collected of', 'encaissé sur', 'محصل من')} ${formatCurrency(totalBilled)} ${t('billed', 'facturé', 'مفوتر')}`} icon={Percent} tone={collectionRate >= 80 ? 'green' : collectionRate >= 50 ? 'blue' : 'orange'} />
       <MetricCard label={t('MoM revenue', 'Revenu MoM', 'الإيرادات شهر مقابل شهر')} value={formatCurrency(thisMonthPaid)} detail={lastMonthPaid > 0 ? `${formatDelta(momRevenueDelta)} ${t('vs last month', 'vs le mois dernier', 'مقارنة بالشهر الماضي')}` : 'No prior month data'} icon={TrendingUp} tone={momRevenueDelta >= 0 ? 'green' : 'orange'} trailing={<DeltaIndicator delta={momRevenueDelta} />} />
     </div>
     {top5Clients.length > 0 && (
@@ -254,9 +264,9 @@ export function DashboardPage() {
         </div>
         <div className="recent-list">
           {followUpInvoices.map((invoice) => {
-            const fullClient = clients.items.find((c) => c.id === invoice.client_id) ?? null;
-            const clientName = fullClient?.company || fullClient?.name || invoice.client?.company || invoice.client?.name || 'Unassigned client';
-            const balanceDue = invoice.balance_due ?? invoice.amount;
+            const fullClient = invoice.client_id ? clientsById.get(invoice.client_id) ?? null : null;
+            const clientName = resolveClientName(invoice as Invoice & { client_name?: string | null }, clientsById, 'Unassigned client');
+            const balanceDue = getInvoiceBalanceDue(invoice);
             const waUrl = buildWhatsAppReminderUrl({
               phone: fullClient?.phone,
               language,
@@ -318,10 +328,10 @@ export function DashboardPage() {
       <section className="card"><div className="card-header"><div><h2 className="card-title">Cash flow</h2><p className="page-subtitle" style={{ marginTop: 4, fontSize: 10 }}>Paid invoices and recorded expenses · last 6 months</p></div><Link className="card-link" to="/app/analytics">View analytics</Link></div>
         {hasChartData ? <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><AreaChart data={chartData} margin={{ top: 5, right: 17, left: -15, bottom: 0 }}><defs><linearGradient id="incomeFill" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#8d7cf1" stopOpacity={.2} /><stop offset="95%" stopColor="#8d7cf1" stopOpacity={0} /></linearGradient><linearGradient id="expenseFill" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#f59b64" stopOpacity={.16} /><stop offset="95%" stopColor="#f59b64" stopOpacity={0} /></linearGradient></defs><CartesianGrid vertical={false} /><XAxis dataKey="month" tickLine={false} axisLine={false} /><YAxis tickLine={false} axisLine={false} tickFormatter={(value) => formatCompactCurrency(Number(value), currency)} /><Tooltip formatter={(value) => formatCurrency(Number(value))} contentStyle={{ border: '1px solid #e8ebf1', borderRadius: 8, fontSize: 11 }} /><Area type="monotone" dataKey="income" name="Paid revenue" stroke="#725cea" fill="url(#incomeFill)" strokeWidth={2} /><Area type="monotone" dataKey="expenses" name="Expenses" stroke="#f59b64" fill="url(#expenseFill)" strokeWidth={2} /></AreaChart></ResponsiveContainer></div> : <ChartEmptyState onSeed={handleSeedSample} seeding={seeding} />}
       </section>
-      <section className="card"><div className="card-header"><h2 className="card-title">Recent invoices</h2><Link className="card-link" to="/app/invoices">View all</Link></div><div className="recent-list">        {recentInvoices.length ? recentInvoices.map((invoice) => <div className="recent-row" key={invoice.id}><div className="recent-icon"><FileText size={14} /></div><div className="recent-copy"><strong>{invoice.invoice_number}</strong><span>{invoice.client?.company || invoice.client?.name || 'Unassigned client'}</span></div><div style={{ textAlign: 'right' }}><div className="recent-amount">{formatCurrency(invoice.amount)}</div><div style={{ marginTop: 4 }}><StatusPill status={invoice.status} /></div></div></div>) : <div className="empty-state"><p>No invoices yet.</p><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}><Link className="card-link" to="/app/invoices">Add your first invoice</Link><button className="card-link" onClick={handleSeedSample} disabled={seeding} style={{ fontWeight: 600 }}>{seeding ? 'Loading…' : 'Explore with Sample Data'}</button></div></div>}</div></section>
+      <section className="card"><div className="card-header"><h2 className="card-title">Recent invoices</h2><Link className="card-link" to="/app/invoices">View all</Link></div><div className="recent-list">        {recentInvoices.length ? recentInvoices.map((invoice) => <div className="recent-row" key={invoice.id}><div className="recent-icon"><FileText size={14} /></div><div className="recent-copy"><strong>{invoice.invoice_number}</strong><span>{resolveClientName(invoice as Invoice & { client_name?: string | null }, clientsById, 'Unassigned client')}</span></div><div style={{ textAlign: 'right' }}><div className="recent-amount">{formatCurrency(getInvoiceAmount(invoice))}</div><div style={{ marginTop: 4 }}><StatusPill status={invoice.status} /></div></div></div>) : <div className="empty-state"><p>No invoices yet.</p><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}><Link className="card-link" to="/app/invoices">Add your first invoice</Link><button className="card-link" onClick={handleSeedSample} disabled={seeding} style={{ fontWeight: 600 }}>{seeding ? 'Loading…' : 'Explore with Sample Data'}</button></div></div>}</div></section>
     </div>
     <div className="dashboard-bottom">
-      <section className="card"><div className="card-header"><h2 className="card-title">Latest orders</h2><Link className="card-link" to="/app/orders">View all</Link></div>        {orders.items.length ? <div className="table-scroll"><table><thead><tr><th>Order</th><th>Client</th><th>Status</th><th>Total</th></tr></thead><tbody>{orders.items.slice(0, 4).map((order) => <tr key={order.id}><td><div className="table-person"><span className="avatar" style={{ background: '#fff0e6', color: '#d9783c' }}><Package size={13} /></span><strong>{order.product}</strong></div></td><td>{order.client?.company || order.client?.name || '\u2014'}</td><td><StatusPill status={order.status} /></td><td><strong>{formatCurrency(order.total)}</strong></td></tr>)}</tbody></table></div> : <div className="empty-state"><p>No orders yet.</p><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}><Link className="card-link" to="/app/orders">Add your first order</Link><button className="card-link" onClick={handleSeedSample} disabled={seeding} style={{ fontWeight: 600 }}>{seeding ? 'Loading…' : 'Explore with Sample Data'}</button></div></div>}</section>
+      <section className="card"><div className="card-header"><h2 className="card-title">Latest orders</h2><Link className="card-link" to="/app/orders">View all</Link></div>        {orders.items.length ? <div className="table-scroll"><table><thead><tr><th>Order</th><th>Client</th><th>Status</th><th>Total</th></tr></thead><tbody>{orders.items.slice(0, 4).map((order) => <tr key={order.id}><td><div className="table-person"><span className="avatar" style={{ background: '#fff0e6', color: '#d9783c' }}><Package size={13} /></span><strong>{order.product}</strong></div></td><td>{resolveClientName(order as Order & { client_name?: string | null }, clientsById, '—')}</td><td><StatusPill status={order.status} /></td><td><strong>{formatCurrency(getOrderTotal(order))}</strong></td></tr>)}</tbody></table></div> : <div className="empty-state"><p>No orders yet.</p><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}><Link className="card-link" to="/app/orders">Add your first order</Link><button className="card-link" onClick={handleSeedSample} disabled={seeding} style={{ fontWeight: 600 }}>{seeding ? 'Loading…' : 'Explore with Sample Data'}</button></div></div>}</section>
       <section className="card"><div className="card-header"><h2 className="card-title">Recent activity</h2><Link className="card-link" to="/app/transactions">Transactions</Link></div><div className="recent-list">        {recentActivity.length ? recentActivity.map((item) => <div className="recent-row" key={item.id}><div className="recent-icon">{item.kind === 'client' ? <BriefcaseBusiness size={14} /> : item.kind === 'expense' ? <Receipt size={14} /> : item.kind === 'order' ? <Package size={14} /> : <FileText size={14} />}</div><div className="recent-copy"><strong>{item.title}</strong><span>{item.detail}</span></div><span style={{ fontSize: 9, color: '#a0a9b6', whiteSpace: 'nowrap' }}>{formatDate(item.createdAt, true)}</span></div>) : <div className="empty-state"><p>No activity yet.</p><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}><span style={{ fontSize: 10, color: '#9aa4b2' }}>New records will appear here.</span><button className="card-link" onClick={handleSeedSample} disabled={seeding} style={{ fontWeight: 600 }}>{seeding ? 'Loading…' : 'Explore with Sample Data'}</button></div></div>}</div></section>
     </div>
   </main>;

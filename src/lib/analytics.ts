@@ -1,5 +1,6 @@
 import { format, parseISO, startOfMonth, subMonths } from 'date-fns';
 import type { Expense, Invoice } from '../types';
+import { getExpenseAmount, getInvoiceAmount, parseStrictNumber } from './finance';
 
 export interface CashFlowPoint {
   month: string;
@@ -16,13 +17,17 @@ export function buildCashFlow(invoices: Invoice[], expenses: Expense[], monthCou
 
   for (const invoice of invoices) {
     if (invoice.status !== 'paid' || !invoice.issue_date) continue;
-    const point = pointByKey.get(format(parseISO(invoice.issue_date), 'yyyy-MM'));
-    if (point) point.income += Number(invoice.amount) || 0;
+    try {
+      const point = pointByKey.get(format(parseISO(invoice.issue_date), 'yyyy-MM'));
+      if (point) point.income += getInvoiceAmount(invoice);
+    } catch { /* skip invalid date */ }
   }
   for (const expense of expenses) {
     if (!expense.date) continue;
-    const point = pointByKey.get(format(parseISO(expense.date), 'yyyy-MM'));
-    if (point) point.expenses += Number(expense.amount) || 0;
+    try {
+      const point = pointByKey.get(format(parseISO(expense.date), 'yyyy-MM'));
+      if (point) point.expenses += getExpenseAmount(expense);
+    } catch { /* skip invalid date */ }
   }
   return points;
 }
@@ -61,11 +66,12 @@ export function summariseInvoiceMetrics(invoices: Invoice[]): InvoiceMetricsSumm
   let invalidAmountCount = 0;
 
   for (const invoice of invoices ?? []) {
-    const amount = Number(invoice?.amount);
-    if (!Number.isFinite(amount) || amount < 0) {
+    const parsed = parseStrictNumber(invoice?.amount);
+    if (parsed === null || parsed < 0) {
       invalidAmountCount += 1;
       continue;
     }
+    const amount = parsed > 0 ? parsed : getInvoiceAmount(invoice);
     totalInvoiced += amount;
     if (invoice.status === 'paid') {
       paidRevenue += amount;

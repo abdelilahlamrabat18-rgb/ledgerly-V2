@@ -1,15 +1,14 @@
 import type { Invoice, Expense, TVASummary, TVARate, InvoiceLineItem } from '../types';
+import { getExpenseAmount, getExpenseTvaAmount, getInvoiceAmount, getInvoiceTvaAmount, parseTvaPercent, toSafeNumber } from './finance';
 
 export const TVA_RATES: TVARate[] = ['0%', '5%', '7%', '10%', '14%', '15%', '19%', '20%', '21%'];
 
 export function tvaRatePercent(rate: TVARate | null | undefined): number {
-  if (!rate) return 0;
-  const n = Number(rate.replace('%', ''));
-  return Number.isFinite(n) ? n : 0;
+  return parseTvaPercent(rate);
 }
 
 export function computeTVA(amount: number, rate: TVARate | null | undefined): { ht: number; tva: number; ttc: number } {
-  const ht = Number.isFinite(amount) ? Math.max(0, amount) : 0;
+  const ht = Math.max(0, toSafeNumber(amount));
   const percent = tvaRatePercent(rate);
   const tva = Math.round((ht * percent) / 100 * 100) / 100;
   const ttc = Math.round((ht + tva) * 100) / 100;
@@ -45,11 +44,10 @@ export function suggestNextInvoiceNumber(invoices: Invoice[], year = new Date().
 export function aggregateTVASummary(
   invoices: Invoice[],
   expenses: Expense[],
-  period: 'month' | 'quarter',
+  period: 'month' | 'quarter' | 'all',
   year: number,
   monthOrQuarter: number, // 1-12 for month, 1-4 for quarter
 ): TVASummary {
-  const now = new Date();
   const start = new Date(Date.UTC(year, 0, 1));
   let end: Date;
 
@@ -67,6 +65,7 @@ export function aggregateTVASummary(
   }
 
   const inPeriod = (dateStr: string | null | undefined): boolean => {
+    if (period === 'all') return true;
     if (!dateStr) return false;
     const d = new Date(dateStr);
     if (Number.isNaN(d.getTime())) return false;
@@ -79,7 +78,8 @@ export function aggregateTVASummary(
   let ht = 0;
   let tvaCollected = 0;
   for (const inv of periodInvoices) {
-    const { ht: iHt, tva: iTva } = computeTVA(inv.amount, inv.tva_rate);
+    const iHt = getInvoiceAmount(inv);
+    const iTva = getInvoiceTvaAmount(inv);
     // Only count collected TVA on issued/paid/pending/overdue invoices
     if (['paid', 'sent', 'pending', 'overdue'].includes(inv.status)) {
       ht += iHt;
@@ -89,14 +89,14 @@ export function aggregateTVASummary(
 
   let tvaDeductible = 0;
   for (const exp of periodExpenses) {
-    const { tva: eTva } = computeTVA(exp.amount, exp.tva_rate);
+    const eTva = getExpenseTvaAmount(exp);
     tvaDeductible += eTva;
   }
 
   const netPayable = Math.round((tvaCollected - tvaDeductible) * 100) / 100;
 
   return {
-    period: `${period} ${year} #${monthOrQuarter}`,
+    period: period === 'all' ? 'All time' : `${period} ${year} #${monthOrQuarter}`,
     ht: Math.round(ht * 100) / 100,
     tva_collected: Math.round(tvaCollected * 100) / 100,
     tva_deductible: Math.round(tvaDeductible * 100) / 100,

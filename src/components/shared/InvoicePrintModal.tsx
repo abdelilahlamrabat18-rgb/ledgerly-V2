@@ -303,7 +303,7 @@ export function InvoicePrintModal({
                   <th style={{ textAlign: 'left', padding: '10px 8px', color: '#64748b', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em' }}>{t('Description / Prestation', 'Désignation / Prestation', 'الوصف / الخدمة')}</th>
                   <th style={{ textAlign: 'right', padding: '10px 8px', color: '#64748b', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', whiteSpace: 'nowrap' }}>{t('Qty', 'Qté', 'الكمية')}</th>
                   <th style={{ textAlign: 'right', padding: '10px 8px', color: '#64748b', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', whiteSpace: 'nowrap' }}>{t('Unit price', 'Prix unitaire HT', 'سعر الوحدة')}</th>
-                  <th style={{ textAlign: 'right', padding: '10px 8px', color: '#64748b', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', whiteSpace: 'nowrap' }}>{t('Total HT', 'Total HT', 'المجموع الفرعي')}</th>
+                  <th style={{ textAlign: 'right', padding: '10px 8px', color: '#64748b', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.08em', whiteSpace: 'nowrap' }}>{t('Line total', 'Total HT', 'المجموع الفرعي')}</th>
                 </tr>
               </thead>
               <tbody>

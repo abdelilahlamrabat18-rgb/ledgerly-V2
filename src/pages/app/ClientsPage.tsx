@@ -1,4 +1,4 @@
-﻿import { Mail, MoreHorizontal, Pencil, Phone, Plus, Search, Trash2, UserRound, Download, Check, X, Save, Edit2, Printer } from 'lucide-react';
+import { Mail, MoreHorizontal, Pencil, Phone, Plus, Search, Trash2, UserRound, Download, Check, X, Save, Edit2, Printer } from 'lucide-react';
 import { useMemo, useState, useEffect } from 'react';
 import { ConfirmDialog } from '../../components/shared/ConfirmDialog';
 import { LoadingState } from '../../components/shared/LoadingState';
@@ -150,6 +150,8 @@ export function ClientsPage() {
       setSelectedIds(new Set());
     } catch (err) { toast(err instanceof Error ? err.message : 'Unable to merge.', 'error'); }
     finally { setMerging(false); }
+  }
+
   const handleExport = () => {
     const headers = [
       { key: 'name', label: 'Name' },
@@ -189,12 +191,15 @@ export function ClientsPage() {
             <span style={{ color: '#9aa4b2', fontSize: 10 }}>{filtered.length} {filtered.length === 1 ? 'client' : 'clients'}</span>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <button className="button button-secondary" onClick={() => void findAndMergeDuplicates()} disabled={merging}>{merging ? 'Mergingâ€¦' : 'Find & Merge Duplicates'}</button>
+            <button className="button button-secondary" onClick={() => void findAndMergeDuplicates()} disabled={merging}>{merging ? 'Merging…' : 'Find & Merge Duplicates'}</button>
+            <div style={{ position: 'relative' }}>
+              <button className="button button-secondary" onClick={() => setShowExportMenu(!showExportMenu)}><Download size={14} /> Export</button>
               {showExportMenu && <div className="export-dropdown" style={{ position: 'absolute', top: '100%', right: 0, marginTop: 6, background: '#fff', border: '1px solid #e8ebf1', borderRadius: 8, boxShadow: '0 8px 24px rgba(20,28,40,0.12)', zIndex: 50, minWidth: 200 }}>
                 <button className="dropdown-item" onClick={handleExport} style={{ width: '100%', textAlign: 'left', padding: '10px 12px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: '#3d4852' }}>Export filtered (CSV)</button>
               </div>}
             </div>
           </div>
+        </div>
         {selectedIds.size > 0 && (
           <div style={{ display: 'flex', gap: 8, padding: 8 }}>
             <button className="button button-danger" onClick={() => void handleBulkDelete()} disabled={saving}>Delete Selected ({selectedIds.size})</button>
@@ -517,5 +522,4 @@ function ClientStatement({ client, invoices, onClose }: { client: Client; invoic
       </div>
     </div>
   );
-}
 }

@@ -1,6 +1,7 @@
 import { supabase, isDemoMode, isSupabaseConfigured, getSupabaseConfigurationIssue } from '../lib/supabase';
 import { userFacingError } from '../lib/errors';
 import { mockClients, mockExpenses, mockInvoices, mockOrders } from '../lib/mock-data';
+import { toSafeNumber } from '../lib/finance';
 import type { Client, EntityName, Expense, GoogleConnection, Invoice, Order, Payment } from '../types';
 
 const demoStore: Record<EntityName, unknown[]> = {
@@ -57,14 +58,54 @@ export async function listEntity<T>(entity: EntityName): Promise<T[]> {
     if (error) throw error;
     const records = (data || []) as unknown as Array<Record<string, unknown> & { client_id?: string | null }>;
     const declined = declinedImportIds();
-    const activeRecords = records.filter((record) => !declined.has(String(record.id ?? '')));
+    const activeRecords = records
+      .filter((record) => !declined.has(String(record.id ?? '')))
+      .map((record) => {
+        if (entity === 'invoices') {
+          return {
+            ...record,
+            amount: toSafeNumber(record.amount),
+            amount_paid: toSafeNumber(record.amount_paid),
+            balance_due: toSafeNumber(record.balance_due),
+            ...(record.tva_amount !== undefined && record.tva_amount !== null ? { tva_amount: toSafeNumber(record.tva_amount) } : {}),
+          };
+        }
+        if (entity === 'expenses') {
+          return {
+            ...record,
+            amount: toSafeNumber(record.amount),
+            ...(record.tva_amount !== undefined && record.tva_amount !== null ? { tva_amount: toSafeNumber(record.tva_amount) } : {}),
+          };
+        }
+        if (entity === 'orders') {
+          return {
+            ...record,
+            total: toSafeNumber(record.total),
+            quantity: Math.max(1, Math.floor(toSafeNumber(record.quantity) || 1)),
+          };
+        }
+        return record;
+      });
     if ((entity === 'invoices' || entity === 'orders') && activeRecords.length) {
       const clientIds = [...new Set(activeRecords.map((record) => record.client_id).filter((id): id is string => Boolean(id)))];
       if (clientIds.length) {
-        const { data: clientData, error: clientError } = await supabase.from('clients').select('id,name,company').in('id', clientIds);
-        if (clientError) throw clientError;
-        const relatedClients = (clientData || []) as unknown as Array<{ id: string; name: string; company: string | null }>;
-        const clientsById = new Map(relatedClients.map((client) => [client.id, { name: client.name, company: client.company }]));
+        const clientsById = new Map<string, Record<string, unknown>>();
+        // Chunk .in() queries so workspaces with hundreds of clients never exceed PostgREST URL limits.
+        const chunkSize = 100;
+        for (let i = 0; i < clientIds.length; i += chunkSize) {
+          const chunk = clientIds.slice(i, i + chunkSize);
+          const { data: clientData, error: clientError } = await supabase
+            .from('clients')
+            .select('id,name,company,ice,if,rc,tva_rate')
+            .in('id', chunk);
+          if (clientError) {
+            console.warn('[ledgerly][data] client join lookup failed for chunk', { entity, chunkIndex: i, error: clientError });
+            continue;
+          }
+          for (const client of (clientData || []) as unknown as Array<Record<string, unknown> & { id: string }>) {
+            clientsById.set(client.id, client);
+          }
+        }
         return activeRecords.map((record) => ({ ...record, client: record.client_id ? clientsById.get(record.client_id) || null : null })) as T[];
       }
     }

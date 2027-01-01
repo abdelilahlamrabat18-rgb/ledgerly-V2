@@ -1,5 +1,6 @@
 import { parseISO, differenceInDays } from 'date-fns';
 import type { Invoice } from '../types';
+import { getInvoiceBalanceDue, toSafeNumber } from './finance';
 
 export type AgingBucketKey = 'current' | '1-30' | '31-60' | '60-plus';
 
@@ -37,31 +38,27 @@ export function safeDivision(numerator: number, denominator: number): number {
 }
 
 export function netProfit(revenue: number, expenses: number): number {
-  const r = Number.isFinite(revenue) ? revenue : 0;
-  const e = Number.isFinite(expenses) ? expenses : 0;
+  const r = toSafeNumber(revenue);
+  const e = toSafeNumber(expenses);
   return r - e;
 }
 
 export function netProfitMargin(netProfit: number, revenue: number): number {
-  const p = Number.isFinite(netProfit) ? netProfit : 0;
-  const r = Number.isFinite(revenue) ? revenue : 0;
+  const p = toSafeNumber(netProfit);
+  const r = toSafeNumber(revenue);
   if (r === 0) return 0;
   return Math.round((p / r) * 100 * 100) / 100;
 }
 
 export function profitResult(revenue: number, expenses: number): ProfitResult {
-  const r = Number.isFinite(revenue) ? revenue : 0;
-  const e = Number.isFinite(expenses) ? expenses : 0;
+  const r = toSafeNumber(revenue);
+  const e = toSafeNumber(expenses);
   const np = r - e;
   return { netProfit: np, netProfitMargin: netProfitMargin(np, r), revenue: r, expenses: e };
 }
 
 export function invoiceRemainingAmount(invoice: Invoice): number {
-  const balance = Number.isFinite(invoice.balance_due) ? invoice.balance_due : 0;
-  if (balance > 0) return balance;
-  const amount = Number.isFinite(invoice.amount) ? invoice.amount : 0;
-  const paid = Number.isFinite(invoice.amount_paid) ? invoice.amount_paid : 0;
-  return Math.max(0, amount - paid);
+  return getInvoiceBalanceDue(invoice);
 }
 
 export function isInvoiceUnpaid(invoice: Invoice): boolean {
@@ -133,8 +130,8 @@ export function receivablesAging(invoices: Invoice[], now: Date = new Date()): R
 }
 
 export function breakEvenRevenue(monthlyFixedCosts: number, marginPercent: number): BreakEvenResult {
-  const fixed = Number.isFinite(monthlyFixedCosts) ? monthlyFixedCosts : 0;
-  const margin = Number.isFinite(marginPercent) ? marginPercent : 0;
+  const fixed = toSafeNumber(monthlyFixedCosts);
+  const margin = toSafeNumber(marginPercent);
   const marginRatio = safeDivision(margin, 100);
   const required = marginRatio === 0 ? 0 : Math.round((fixed / marginRatio) * 100) / 100;
   return { breakEvenRevenue: required, requiredSales: required, marginPercent: margin, monthlyFixedCosts: fixed };

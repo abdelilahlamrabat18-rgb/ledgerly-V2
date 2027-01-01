@@ -1,8 +1,8 @@
 import { format, parseISO, subDays, startOfDay, endOfDay, startOfMonth, endOfMonth, subMonths } from 'date-fns';
 import * as XLSX from 'xlsx';
 import type { Client, Expense, Invoice, Order, TVARate } from '../types';
-import { computeTVA } from './tva';
-import { netProfitMargin, profitResult, receivablesAging, safeDivision } from './metrics';
+import { getExpenseAmount, getExpenseTvaAmount, getInvoiceAmount, getInvoiceBalanceDue, getInvoiceTvaAmount, resolveClientName, toSafeNumber } from './finance';
+import { profitResult, safeDivision } from './metrics';
 import { today } from './utils';
 
 export type AnalyticsPeriod = 'this_month' | 'last_month' | 'last_90_days' | 'custom' | 'all_time';
@@ -166,19 +166,18 @@ function filterByDateRange<T>(items: T[], range: PeriodRange, dateOf: (item: T) 
 }
 
 function num(value: unknown): number {
-  const n = Number(value);
-  return Number.isFinite(n) ? n : 0;
+  return toSafeNumber(value);
 }
 
 function clientNameFor(invoice: Invoice, clients: Client[]): string {
-  if (invoice.client?.name) return invoice.client.name;
-  if (invoice.client?.company) return invoice.client.company;
+  if (invoice.client?.name?.trim()) return invoice.client.name.trim();
+  if (invoice.client?.company?.trim()) return invoice.client.company.trim();
   if (invoice.client_id) {
     const c = clients.find((cl) => cl.id === invoice.client_id);
-    if (c?.name) return c.name;
-    if (c?.company) return c.company;
+    if (c?.name?.trim()) return c.name.trim();
+    if (c?.company?.trim()) return c.company.trim();
   }
-  return 'Unassigned';
+  return resolveClientName(invoice as Invoice & { client_name?: string | null }, clients, 'Unassigned');
 }
 
 export function buildAnalyticsReport(
@@ -204,15 +203,15 @@ export function buildAnalyticsReport(
   const prevExpenses = prevRange ? filterByDateRange(expenses, prevRange, (e) => e.date) : [];
 
   const paidInvoices = periodInvoices.filter((i) => i.status === 'paid');
-  const revenueHt = paidInvoices.reduce((s, i) => s + num(i.amount), 0);
-  const revenueTtc = paidInvoices.reduce((s, i) => s + num(i.amount) + num(i.tva_amount), 0);
+  const revenueHt = paidInvoices.reduce((s, i) => s + getInvoiceAmount(i), 0);
+  const revenueTtc = paidInvoices.reduce((s, i) => s + getInvoiceAmount(i) + getInvoiceTvaAmount(i), 0);
 
-  const totalExpenses = periodExpenses.reduce((s, e) => s + num(e.amount), 0);
+  const totalExpenses = periodExpenses.reduce((s, e) => s + getExpenseAmount(e), 0);
   const profit = profitResult(revenueHt, totalExpenses);
 
   const prevPaidInvoices = prevInvoices.filter((i) => i.status === 'paid');
-  const prevRevenueHt = prevPaidInvoices.reduce((s, i) => s + num(i.amount), 0);
-  const prevTotalExpenses = prevExpenses.reduce((s, e) => s + num(e.amount), 0);
+  const prevRevenueHt = prevPaidInvoices.reduce((s, i) => s + getInvoiceAmount(i), 0);
+  const prevTotalExpenses = prevExpenses.reduce((s, e) => s + getExpenseAmount(e), 0);
 
   const revenueDeltaPercent = Math.round(safeDivision(revenueHt - prevRevenueHt, prevRevenueHt) * 100 * 100) / 100;
   const expenseDeltaPercent = Math.round(safeDivision(totalExpenses - prevTotalExpenses, prevTotalExpenses) * 100 * 100) / 100;
@@ -223,7 +222,7 @@ export function buildAnalyticsReport(
   const byRateMap = new Map<TVARate | null, { collected: number; deductible: number }>();
 
   for (const inv of paidInvoices) {
-    const { tva } = computeTVA(num(inv.amount), inv.tva_rate ?? null);
+    const tva = getInvoiceTvaAmount(inv);
     collectedTotal += tva;
     const rate = inv.tva_rate ?? null;
     const bucket = byRateMap.get(rate) || { collected: 0, deductible: 0 };
@@ -231,7 +230,7 @@ export function buildAnalyticsReport(
     byRateMap.set(rate, bucket);
   }
   for (const exp of periodExpenses) {
-    const { tva } = computeTVA(num(exp.amount), exp.tva_rate ?? null);
+    const tva = getExpenseTvaAmount(exp);
     deductibleTotal += tva;
     const rate = exp.tva_rate ?? null;
     const bucket = byRateMap.get(rate) || { collected: 0, deductible: 0 };
@@ -251,10 +250,10 @@ export function buildAnalyticsReport(
   // Top clients by revenue
   const clientMap = new Map<string | null, { name: string; revenue: number; count: number }>();
   for (const inv of paidInvoices) {
-    const key = inv.client_id;
     const name = clientNameFor(inv, clients);
+    const key = inv.client_id || name;
     const cur = clientMap.get(key) || { name, revenue: 0, count: 0 };
-    cur.revenue += num(inv.amount);
+    cur.revenue += getInvoiceAmount(inv);
     cur.count += 1;
     clientMap.set(key, cur);
   }
@@ -270,7 +269,7 @@ export function buildAnalyticsReport(
   for (const exp of periodExpenses) {
     const cat = exp.category?.trim() || tOther(language);
     const cur = catMap.get(cat) || { total: 0, count: 0 };
-    cur.total += num(exp.amount);
+    cur.total += getExpenseAmount(exp);
     cur.count += 1;
     catMap.set(cat, cur);
   }
@@ -285,10 +284,10 @@ export function buildAnalyticsReport(
   let unpaidBalance = 0;
   let overdueBalance = 0;
   for (const inv of unpaidInvoices) {
-    const remaining = num(inv.balance_due) > 0 ? num(inv.balance_due) : Math.max(0, num(inv.amount) - num(inv.amount_paid));
+    const remaining = getInvoiceBalanceDue(inv);
     unpaidBalance += remaining;
     const dueDate = inv.due_date ? parseISO(inv.due_date) : null;
-    if (dueDate && !Number.isNaN(dueDate.getTime()) && dueDate < now) {
+    if (inv.status === 'overdue' || (dueDate && !Number.isNaN(dueDate.getTime()) && dueDate < now)) {
       overdueBalance += remaining;
     }
   }

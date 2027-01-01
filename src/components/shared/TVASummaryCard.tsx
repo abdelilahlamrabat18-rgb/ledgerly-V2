@@ -12,7 +12,7 @@ interface TVASummaryCardProps {
 
 export function TVASummaryCard({ invoices, expenses }: TVASummaryCardProps) {
   const { language, formatCurrency: fc } = usePreferences();
-  const [period, setPeriod] = useState<'month' | 'quarter'>('month');
+  const [period, setPeriod] = useState<'all' | 'month' | 'quarter'>('all');
   const [year, setYear] = useState<number>(new Date().getFullYear());
   const [index, setIndex] = useState<number>(new Date().getMonth() + 1);
 
@@ -34,7 +34,7 @@ export function TVASummaryCard({ invoices, expenses }: TVASummaryCardProps) {
       { label: t('TVA deductible', 'TVA déductible', 'ضريبة القيمة المضافة القابلة للخصم'), value: fc(summary.tva_deductible) },
       { label: t('Net TVA payable', 'TVA nette à payer', 'صافي ضريبة القيمة المضافة المستحقة'), value: fc(summary.net_payable) },
       { label: t('Invoices', 'Factures', 'الفواتير'), value: summary.invoice_count },
-      { label: t('Expenses', 'دفاتر', 'المصروفات'), value: summary.expense_count },
+      { label: t('Expenses', 'Dépenses', 'المصروفات'), value: summary.expense_count },
     ];
     downloadCSV(toCSV(rows, [{ key: 'label', label: 'Item' }, { key: 'value', label: 'Value' }]), `tva-summary-${summary.period.replace(/\s/g, '-')}.csv`);
   };
@@ -56,16 +56,21 @@ export function TVASummaryCard({ invoices, expenses }: TVASummaryCardProps) {
           <p style={{ margin: 0, fontSize: 12, color: '#718096' }}>{t('HT, collected vs deductible TVA, and net payable.', 'HT, TVA collectée vs déductible, et net à payer.', 'مجموع الفرعي، الضريبة المضافة المحصلة مقابل القابلة للخصم، والصافي المستحق.')}</p>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <select value={period} onChange={(e) => setPeriod(e.target.value as 'month' | 'quarter')} style={{ padding: '6px 8px', fontSize: 11 }}>
+          <select value={period} onChange={(e) => setPeriod(e.target.value as 'all' | 'month' | 'quarter')} style={{ padding: '6px 8px', fontSize: 11 }}>
+            <option value="all">{t('All time', 'Toute la période', 'جميع الأوقات')}</option>
             <option value="month">{t('Month', 'Mois', 'شهر')}</option>
             <option value="quarter">{t('Quarter', 'Trimestre', 'ربع سنة')}</option>
           </select>
-          <select value={year} onChange={(e) => setYear(Number(e.target.value))} style={{ padding: '6px 8px', fontSize: 11 }}>
-            {[new Date().getFullYear() - 2, new Date().getFullYear() - 1, new Date().getFullYear()].map((y) => <option key={y} value={y}>{y}</option>)}
-          </select>
-          <select value={index} onChange={(e) => setIndex(Number(e.target.value))} style={{ padding: '6px 8px', fontSize: 11 }}>
-            {indexOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
+          {period !== 'all' && (
+            <>
+              <select value={year} onChange={(e) => setYear(Number(e.target.value))} style={{ padding: '6px 8px', fontSize: 11 }}>
+                {[new Date().getFullYear() - 2, new Date().getFullYear() - 1, new Date().getFullYear(), new Date().getFullYear() + 1].map((y) => <option key={y} value={y}>{y}</option>)}
+              </select>
+              <select value={index} onChange={(e) => setIndex(Number(e.target.value))} style={{ padding: '6px 8px', fontSize: 11 }}>
+                {indexOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+            </>
+          )}
           <button
             type="button"
             className="button button-secondary"
@@ -95,7 +100,7 @@ export function TVASummaryCard({ invoices, expenses }: TVASummaryCardProps) {
       </div>
       <div style={{ marginTop: 10, display: 'flex', gap: 16, fontSize: 11, color: '#718096' }}>
         <div><strong>{t('Invoices', 'Factures', 'الفواتير')}</strong>: {summary.invoice_count}</div>
-        <div><strong>{t('Expenses', 'Mentions', 'المصروفات')}</strong>: {summary.expense_count}</div>
+        <div><strong>{t('Expenses', 'Dépenses', 'المصروفات')}</strong>: {summary.expense_count}</div>
         <div><strong>{t('Period', 'Période', 'الفترة')}</strong>: {summary.period}</div>
       </div>
     </section>
