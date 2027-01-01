@@ -218,24 +218,71 @@ function parseCsvText(csvText: string): { headers: string[]; rows: string[][] } 
   return { headers, rows };
 }
 
+function isAuthOrPermissionError(error: unknown): boolean {
+  const e = error as (Error & { auth?: boolean; status?: number; code?: string }) | null;
+  if (e?.auth) return true;
+  if (e?.status === 401 || e?.status === 403) return true;
+  const message = (e?.message || '').toLowerCase();
+  return /permission|unauthorized|forbidden|access denied|sign in|reconnect/.test(message);
+}
+
+function googleAuthMessage(): string {
+  return 'Google Sheets could not read this tab. Connect Google OAuth to access a private sheet, or set sharing to "Anyone with the link can view" for a public/shared sheet.';
+}
+
+async function getGoogleProviderToken(): Promise<string | null> {
+  try {
+    const { data } = await supabase.auth.getSession();
+    return data.session?.provider_token || null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchGoogleSheetApiV4(spreadsheetId: string, tabName: string, token: string): Promise<{ headers: string[]; rows: string[][] }> {
+  const range = `'${String(tabName).replace(/'/g, "''")}'!A1:Z5000`;
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}`;
+  const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  if (response.status === 401 || response.status === 403) {
+    const error = new Error(googleAuthMessage()) as Error & { auth?: boolean; status?: number };
+    error.auth = true;
+    error.status = response.status;
+    throw error;
+  }
+  if (!response.ok) {
+    throw new Error(`Google Sheets API returned HTTP ${response.status}. Check the spreadsheet ID, tab name, and Google Sheets API permissions.`);
+  }
+  const data = await response.json() as { values?: unknown[][] };
+  const values = (data.values || []) as unknown[][];
+  if (!values.length || !values[0].some((value) => String(value ?? '').trim())) {
+    throw new Error(`Tab "${tabName}" is empty or has no header row.`);
+  }
+  const headers = values[0].map((value) => String(value ?? '').trim());
+  const rows = values
+    .slice(1)
+    .map((row) => headers.map((_, index) => String((row as unknown[])[index] ?? '').trim()))
+    .filter((row) => row.some((cell) => cell !== ''));
+  return { headers, rows };
+}
+
 /**
- * Fetch live rows from a Google Sheet tab. Tries the authenticated Edge Function
- * first when Supabase is configured, then falls back to Google's CSV export
- * endpoint for link-shared sheets, surfacing clear auth/permission errors.
+ * Fetch live rows from a Google Sheet tab. Prefers the OAuth provider token
+ * (Google Sheets API v4) when available, then falls back to the public/shared
+ * CSV/GViz export endpoint so link-shared sheets still work without OAuth.
  */
 export async function fetchGoogleSheetRows(
   spreadsheetId: string,
   tabName: string,
 ): Promise<{ headers: string[]; rows: string[][] }> {
-  let edgeErrorMessage: string | null = null;
-  if (isSupabaseConfigured && !getSupabaseConfigurationIssue()) {
+  let lastError: unknown = null;
+
+  const providerToken = await getGoogleProviderToken();
+  if (providerToken) {
     try {
-      const preview = await previewGoogleTab(spreadsheetId, tabName);
-      if (preview.headers?.length) {
-        return { headers: preview.headers, rows: preview.rows || [] };
-      }
-    } catch (err) {
-      edgeErrorMessage = err instanceof Error ? err.message : String(err);
+      return await fetchGoogleSheetApiV4(spreadsheetId, tabName, providerToken);
+    } catch (error) {
+      if (!isAuthOrPermissionError(error)) throw error;
+      lastError = error;
     }
   }
 
@@ -244,34 +291,22 @@ export async function fetchGoogleSheetRows(
   try {
     response = await fetch(csvUrl, { method: 'GET' });
   } catch {
-    throw new Error(
-      edgeErrorMessage ||
-      'Could not reach Google Sheets. Check your internet connection, or connect Google OAuth if the sheet is private.',
-    );
+    throw new Error(lastError instanceof Error ? lastError.message : 'Could not reach Google Sheets. Check your internet connection, or connect Google OAuth if the sheet is private.');
   }
 
   if (response.status === 401 || response.status === 403) {
-    throw new Error(
-      'Permission denied by Google Sheets (HTTP 403). Share the sheet with "Anyone with the link" (Viewer) or connect your Google account.',
-    );
+    throw new Error(`Permission denied by Google Sheets (HTTP ${response.status}). ${googleAuthMessage()}`);
   }
   if (response.status === 404) {
-    throw new Error(
-      `Spreadsheet or tab "${tabName}" not found (HTTP 404). Check the Google Sheets URL/ID and exact tab name.`,
-    );
+    throw new Error(`Spreadsheet or tab "${tabName}" not found (HTTP 404). Check the Google Sheets URL/ID and exact tab name.`);
   }
   if (!response.ok) {
-    throw new Error(
-      edgeErrorMessage ||
-      `Google Sheets returned HTTP ${response.status}. Ensure the sheet is shared or re-authorize your Google connection.`,
-    );
+    throw new Error(`Google Sheets returned HTTP ${response.status}. ${googleAuthMessage()}`);
   }
 
   const text = await response.text();
   if (/^\s*<!doctype html|^\s*<html/i.test(text)) {
-    throw new Error(
-      'Google Sheets requires sign-in or permission to read this tab. Set sharing to "Anyone with the link" (Viewer) or reconnect your Google account.',
-    );
+    throw new Error(`Google Sheets requires sign-in or permission to read this tab. ${googleAuthMessage()}`);
   }
 
   const parsed = parseCsvText(text);
