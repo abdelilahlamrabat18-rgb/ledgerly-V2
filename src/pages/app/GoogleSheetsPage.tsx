@@ -1600,6 +1600,33 @@ for (const sheetName of readyNames) {
                   {isHelper && (
                     <span style={{ fontSize: 9, color: '#9aa4b2' }}>skipped</span>
                   )}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSheetNames((prev) => prev.filter((n) => n !== name));
+                      setSheetStates((prev) => {
+                        const next = { ...prev };
+                        delete next[name];
+                        return next;
+                      });
+                      if (activeSheet === name) setActiveSheet(null);
+                    }}
+                    style={{
+                      marginLeft: 4,
+                      border: 'none',
+                      background: 'transparent',
+                      cursor: 'pointer',
+                      color: '#9aa4b2',
+                      fontSize: 14,
+                      lineHeight: 1,
+                      padding: 2,
+                    }}
+                    onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.color = '#c53030'; }}
+                    onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.color = '#9aa4b2'; }}
+                  >
+                    ×
+                  </button>
                 </button>
               );
             })}
